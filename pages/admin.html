@@ -1853,8 +1853,543 @@
             letter-spacing: .01em;
         }
     </style>
+
+    <!-- ============================================================
+         Admin Dark Mode
+         复用 styles.css 的 body.dark-mode 配色体系；内嵌样式在外部
+         CSS 之后加载，这里用更高特异性补齐 admin 独有的组件。
+         ============================================================ -->
+    <style id="admin-dark-theme">
+        /* 画布 ---------------------------------------------------- */
+        body.dark-mode,
+        body.dark-mode .content {
+            background-color: #0b1120;
+            color: #e2e8f0;
+        }
+        body.dark-mode .content {
+            background-image:
+                radial-gradient(1100px 380px at 100% 0%, rgba(59,130,246,.075), transparent 62%),
+                radial-gradient(900px 360px at 0% 100%, rgba(16,185,129,.04), transparent 60%);
+        }
+        body.dark-mode .content::-webkit-scrollbar { width: 10px; }
+        body.dark-mode .content::-webkit-scrollbar-track { background: transparent; }
+        body.dark-mode .content::-webkit-scrollbar-thumb {
+            background: #334155; border: 2px solid #0b1120; border-radius: 999px;
+        }
+        body.dark-mode .content::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+        /* 侧边栏 -------------------------------------------------- */
+        body.dark-mode .sidebar {
+            background: linear-gradient(180deg, #111c30 0%, #0b1120 100%);
+            border-right: 1px solid #1e293b;
+        }
+        body.dark-mode .admin-profile { border-bottom-color: #1e293b; }
+        body.dark-mode .admin-action-btn { background: rgba(148,163,184,.1); color: #cbd5e1; }
+        body.dark-mode .admin-action-btn:hover { background: rgba(148,163,184,.2); }
+        body.dark-mode .nav-submenu { border-left-color: #334155; }
+
+        /* 顶部标题栏 ---------------------------------------------- */
+        body.dark-mode .header {
+            background: transparent;
+            border-bottom: 1px solid #1e293b;
+            padding-bottom: 14px;
+            margin-bottom: 18px;
+        }
+        body.dark-mode .header h1 { color: #f8fafc; }
+        body.dark-mode #currentDateTime { color: #94a3b8; }
+
+        /* 通用面板 / 表格容器 -------------------------------------- */
+        body.dark-mode .data-table-container,
+        body.dark-mode .page-header,
+        body.dark-mode .dashboard-header,
+        body.dark-mode .inventory-table-container,
+        body.dark-mode .sale-details-container,
+        body.dark-mode .stats-container > .no-data {
+            background-color: #162136;
+            border: 1px solid #263449;
+            box-shadow: 0 4px 18px rgba(0,0,0,.25);
+            color: #cbd5e1;
+        }
+        body.dark-mode .sale-details-container { background: #162136 !important; }
+        body.dark-mode .header-title span,
+        body.dark-mode #dashboardView > h2 { color: #94a3b8; }
+        body.dark-mode .data-table-container th,
+        body.dark-mode .inventory-table-container th,
+        body.dark-mode .sale-details-container th {
+            background: #0f172a !important;
+            color: #94a3b8 !important;
+            border-bottom-color: #334155 !important;
+        }
+        body.dark-mode .data-table-container td,
+        body.dark-mode .inventory-table-container td,
+        body.dark-mode .sale-details-container td {
+            background: transparent !important;
+            border-bottom-color: #263449 !important;
+            color: #e2e8f0 !important;
+        }
+        body.dark-mode .data-table-container tr:hover td,
+        body.dark-mode .inventory-table-container tr:hover td,
+        body.dark-mode .sale-details-container tr:hover td {
+            background: rgba(59,130,246,.09) !important;
+        }
+        body.dark-mode #saleDetailsTable td:nth-child(1),
+        body.dark-mode #saleDetailsTable td:nth-child(8),
+        body.dark-mode #storesTable td:nth-child(1),
+        body.dark-mode #productsTable td:nth-child(1) { color: #cbd5e1; }
+
+        /* 表单控件 ------------------------------------------------ */
+        body.dark-mode input,
+        body.dark-mode select,
+        body.dark-mode textarea,
+        body.dark-mode .modal-content .form-group select,
+        body.dark-mode .cn-field select,
+        body.dark-mode .cn-field input,
+        body.dark-mode .cn-search {
+            background-color: #0f172a;
+            color: #f1f5f9;
+            border-color: #334155;
+        }
+        body.dark-mode input:focus,
+        body.dark-mode select:focus,
+        body.dark-mode textarea:focus,
+        body.dark-mode .cn-field input:focus,
+        body.dark-mode .cn-search:focus {
+            outline: none;
+            background-color: #0f172a;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59,130,246,.18);
+        }
+        body.dark-mode input::placeholder { color: #64748b; }
+        body.dark-mode input[type="checkbox"] { accent-color: #3b82f6; }
+        body.dark-mode select option { background: #1e293b; color: #f1f5f9; }
+        body.dark-mode select:required:invalid { border-color: #334155; background-color: #0f172a; }
+        body.dark-mode .date-selector { background: #0f172a; border-color: #334155; }
+        body.dark-mode .date-selector label { color: #94a3b8; }
+        body.dark-mode .date-selector .material-icons { color: #60a5fa; }
+        body.dark-mode .date-selector input[type="date"] { color: #f1f5f9; }
+        body.dark-mode .filter-item label { color: #94a3b8; }
+        body.dark-mode .filter-item select,
+        body.dark-mode .filter-item input { background: #0f172a; color: #f1f5f9; border-color: #334155; }
+        body.dark-mode .icon-button { color: #93c5fd; background: rgba(59,130,246,.1); }
+        body.dark-mode .icon-button:hover { background: rgba(59,130,246,.2); }
+
+        /* 按钮变体（内嵌样式用了 !important，这里同权覆盖） -------- */
+        body.dark-mode .action-button.secondary,
+        body.dark-mode .modal-content .action-button.secondary {
+            background: #1e293b !important; color: #e2e8f0 !important; border-color: #475569;
+        }
+        body.dark-mode .action-button.secondary:hover { background: #2a3a52 !important; border-color: #64748b; }
+        body.dark-mode .action-button.warn {
+            background: #3a2a12 !important; color: #fbbf24 !important; border-color: #78500f;
+        }
+        body.dark-mode .action-button.warn:hover { background: #4a3416 !important; border-color: #b45309; }
+        body.dark-mode .action-button.danger {
+            background: #3a1717 !important; color: #fca5a5 !important; border-color: #7f1d1d;
+        }
+        body.dark-mode .action-button.danger:hover { background: #4c1d1d !important; }
+        body.dark-mode #migrationExecuteBtn:disabled {
+            background: #1e293b !important; color: #64748b !important; border-color: #334155;
+        }
+
+        /* 通用弹窗 ------------------------------------------------ */
+        body.dark-mode .modal-content {
+            background: #1e293b; color: #e2e8f0;
+            border: 1px solid #334155;
+            box-shadow: 0 24px 60px rgba(0,0,0,.55);
+        }
+        body.dark-mode .modal-header { border-bottom-color: #334155; }
+        body.dark-mode .modal-header h2 { color: #f8fafc; }
+        body.dark-mode .modal-content label { color: #cbd5e1; }
+        body.dark-mode .close:hover { color: #fca5a5; }
+
+        /* 仪表盘统计卡 -------------------------------------------- */
+        body.dark-mode .stat-card {
+            background: #162136; border-color: #263449;
+            box-shadow: 0 4px 18px rgba(0,0,0,.28);
+        }
+        body.dark-mode .stat-card:hover {
+            border-color: #3b82f6;
+            box-shadow: 0 10px 30px -12px rgba(59,130,246,.38);
+        }
+        body.dark-mode .stat-card-label { color: #f1f5f9; }
+        body.dark-mode .stat-card-value { color: #60a5fa; }
+        body.dark-mode .stat-card-icon { background: #172554; color: #60a5fa; }
+        body.dark-mode .stat-card-icon.icon-store { background: #052e1f; color: #34d399; }
+        body.dark-mode .stat-card-icon.shift-1 { background: #3a2a12; color: #fbbf24; }
+        body.dark-mode .stat-card-icon.shift-2 { background: #2e1d53; color: #a78bfa; }
+        body.dark-mode .stat-card-icon.shift-3 { background: #3b2012; color: #fb923c; }
+        body.dark-mode .stat-card-bar { background: #0f172a; }
+        body.dark-mode .stat-card-foot { border-top-color: #263449; }
+        body.dark-mode .stat-avatar,
+        body.dark-mode .stat-avatar-fallback { background: #334155; border-color: #475569; color: #cbd5e1; }
+        body.dark-mode .stat-cashier-name { color: #e2e8f0; }
+        body.dark-mode .stat-txn b { color: #f1f5f9; }
+        body.dark-mode .stat-card.is-zero { background: #111b2b; border-color: #1e293b; }
+        body.dark-mode .stat-card.is-zero .stat-card-value { color: #64748b; }
+        body.dark-mode .stat-card.is-zero .stat-card-icon,
+        body.dark-mode .stat-card.is-zero .stat-card-icon.icon-store { background: #263449; color: #64748b; }
+        body.dark-mode .stat-card.is-zero .stat-card-bar,
+        body.dark-mode .stat-card.is-zero .stat-card-bar span { background: #334155; }
+        body.dark-mode .stat-card.is-zero .stat-card-foot { border-top-color: #1e293b; }
+        body.dark-mode .stat-card.is-zero .stat-cashier-name,
+        body.dark-mode .stat-card.is-zero .stat-txn b { color: #64748b; }
+        body.dark-mode .stat-zero-badge { background: #263449; border-color: #334155; color: #94a3b8; }
+        body.dark-mode .stats-container > .no-data i { color: #334155; }
+        body.dark-mode .stats-container > .no-data strong { color: #cbd5e1; }
+        body.dark-mode td.no-data,
+        body.dark-mode td.loading,
+        body.dark-mode td.error { color: #94a3b8; }
+        body.dark-mode td.no-data i,
+        body.dark-mode td.loading i { color: #334155; }
+        body.dark-mode td.no-data strong,
+        body.dark-mode td.loading strong { color: #cbd5e1; }
+        body.dark-mode .star-note { color: #64748b; }
+
+        /* Cashier Names / Avatars --------------------------------- */
+        body.dark-mode #cashier-namesView .cn-sub,
+        body.dark-mode #cashier-avatarsView .cn-sub { color: #94a3b8; }
+        body.dark-mode .cn-hint {
+            background: #12213a; border-color: #1e40af; border-left-color: #3b82f6; color: #cbd5e1;
+        }
+        body.dark-mode .cn-hint .material-icons { color: #60a5fa; }
+        body.dark-mode .cn-hint code { background: rgba(59,130,246,.14); color: #93c5fd; }
+        body.dark-mode .cn-panel,
+        body.dark-mode .cn-stat,
+        body.dark-mode .ca-card {
+            background: #162136; border-color: #263449;
+            box-shadow: 0 4px 16px rgba(0,0,0,.22);
+        }
+        body.dark-mode .ca-card:hover { border-color: #3b82f6; box-shadow: 0 10px 24px -12px rgba(59,130,246,.4); }
+        body.dark-mode .cn-panel-head h3,
+        body.dark-mode .cn-stat strong,
+        body.dark-mode .cn-name,
+        body.dark-mode .ca-name,
+        body.dark-mode .cn-audit-title,
+        body.dark-mode .cn-modal-head h3 { color: #f1f5f9; }
+        body.dark-mode .cn-field label,
+        body.dark-mode .cn-presets,
+        body.dark-mode .cn-nowrap,
+        body.dark-mode .cn-stores,
+        body.dark-mode .cn-group-text,
+        body.dark-mode .cn-progress span,
+        body.dark-mode .cn-audit-meta { color: #94a3b8; }
+        body.dark-mode .cn-chip {
+            background: #162136; border-color: #334155; color: #94a3b8;
+        }
+        body.dark-mode .cn-chip:hover { background: #1e293b; border-color: #3b82f6; color: #93c5fd; }
+        body.dark-mode .cn-progress-track { background: #0f172a; }
+        body.dark-mode .cn-table-wrap { border-color: #263449; }
+        body.dark-mode .cn-table thead th {
+            background: #0f172a; color: #94a3b8; border-bottom-color: #334155;
+        }
+        body.dark-mode .cn-table tbody td { color: #cbd5e1; border-bottom-color: #263449; }
+        body.dark-mode .cn-row:hover { background: rgba(59,130,246,.08); }
+        body.dark-mode .cn-row.is-selected { background: rgba(34,197,94,.16); }
+        body.dark-mode .cn-badge { background: #263449; color: #94a3b8; }
+        body.dark-mode .cn-badge.warn { background: #3a2a12; color: #fbbf24; }
+        body.dark-mode .cn-group-row td {
+            background: #111b2b; border-top-color: #334155; border-bottom-color: #334155; color: #94a3b8;
+        }
+        body.dark-mode .cn-group-chip { background: #1e40af; color: #dbeafe; }
+        body.dark-mode .cn-mini-btn {
+            background: #1e293b; border-color: #334155; color: #93c5fd;
+        }
+        body.dark-mode .cn-mini-btn:hover { background: #2a3a52; border-color: #475569; }
+        body.dark-mode .cn-mini-btn.ghost { background: transparent; }
+        body.dark-mode .cn-empty { color: #64748b; }
+        body.dark-mode .cn-empty .material-icons { color: #334155; }
+        body.dark-mode .cn-empty h4 { color: #94a3b8; }
+        body.dark-mode .cn-banner.success { background: #052e1f; border-color: #065f46; color: #6ee7b7; }
+        body.dark-mode .cn-banner.error { background: #3a1212; border-color: #7f1d1d; color: #fca5a5; }
+        body.dark-mode .cn-audit-row { background: #0f172a; border-color: #263449; }
+        body.dark-mode .cn-audit-title .cn-old { color: #64748b; }
+        body.dark-mode .ca-pin { background: #0f172a; border-color: #334155; color: #cbd5e1; }
+        body.dark-mode .ca-pin .material-icons { color: #64748b; }
+        body.dark-mode .ca-del { background: #1e293b; color: #fca5a5; }
+        body.dark-mode .ca-del:hover { background: #3a1717; }
+        body.dark-mode .ca-del-target { background: #3a1212; border-color: #7f1d1d; color: #fca5a5; }
+
+        /* Cashier 弹窗 -------------------------------------------- */
+        body.dark-mode .cn-modal { background: rgba(2,6,23,.76); backdrop-filter: blur(4px); }
+        body.dark-mode .cn-modal-card {
+            background: #1e293b; border: 1px solid #334155;
+            box-shadow: 0 24px 60px rgba(0,0,0,.6);
+        }
+        body.dark-mode .cn-modal-head,
+        body.dark-mode .cn-modal-foot { border-color: #263449; }
+        body.dark-mode .cn-modal-foot { background: #162136; }
+        body.dark-mode .cn-btn-cancel { background: #1e293b; border-color: #475569; color: #cbd5e1; }
+        body.dark-mode .cn-btn-cancel:hover { background: #2a3a52; }
+        body.dark-mode .cn-confirm-target { background: #052e1f; border-color: #065f46; color: #6ee7b7; }
+        body.dark-mode .cn-confirm-target strong { color: #a7f3d0; }
+        body.dark-mode .cn-confirm-table th { color: #64748b; border-bottom-color: #334155; }
+        body.dark-mode .cn-confirm-table td { color: #cbd5e1; border-bottom-color: #263449; }
+        body.dark-mode .cn-confirm-table tfoot td { color: #f1f5f9; border-top-color: #334155; }
+        body.dark-mode .cn-confirm-note { background: #162136; color: #94a3b8; }
+        body.dark-mode .cn-confirm-note .material-icons { color: #60a5fa; }
+
+        /* 收款设置 / 银行 ------------------------------------------ */
+        body.dark-mode .payment-config { background: #162136; border-color: #263449; }
+        body.dark-mode .payment-config-title,
+        body.dark-mode .bank-editor-head,
+        body.dark-mode .bank-logo-head > span:first-of-type { color: #94a3b8; }
+        body.dark-mode .payment-config-title .material-icons,
+        body.dark-mode .bank-editor-head .material-icons,
+        body.dark-mode .bank-logo-head > .material-icons { color: #60a5fa; }
+        body.dark-mode .payment-toggle { background: #1e293b; border-color: #334155; color: #cbd5e1; }
+        body.dark-mode .payment-toggle.active { background: #172554; border-color: #3b82f6; color: #93c5fd; }
+        body.dark-mode .payment-toggle .material-icons { color: #64748b; }
+        body.dark-mode .payment-toggle.active .material-icons { color: #60a5fa; }
+        body.dark-mode .bank-clear { color: #64748b; }
+        body.dark-mode .bank-clear:hover { background: #3a1717; color: #fca5a5; }
+        body.dark-mode .bank-chips { background: #0f172a; border-color: #334155; }
+        body.dark-mode .bank-chip { background: #172554; color: #93c5fd; }
+        body.dark-mode .bank-chip button { color: #60a5fa; }
+        body.dark-mode .bank-empty,
+        body.dark-mode .bank-logo-empty,
+        body.dark-mode .bank-logo-sub { color: #64748b; }
+        body.dark-mode .bank-logo-block { border-top-color: #263449; }
+        body.dark-mode .bank-logo-tile { background: #1e293b; border-color: #334155; }
+        body.dark-mode .bank-logo-pick { background: #0f172a; border-color: #475569; color: #94a3b8; }
+        body.dark-mode .bank-logo-pick:hover { background: #172554; border-color: #3b82f6; color: #93c5fd; }
+        body.dark-mode .bank-cell-none { color: #475569; }
+        body.dark-mode .pay-inline { color: #cbd5e1; }
+        body.dark-mode .pay-inline .material-icons { color: #64748b; }
+        body.dark-mode .store-pay-tag { background: #172554; color: #93c5fd; }
+        body.dark-mode .store-pay-tag.none { background: #3a1212; color: #fca5a5; }
+
+        /* 公告预览 ------------------------------------------------ */
+        body.dark-mode .announcement-preview { background: #162136; border-color: #263449; }
+        body.dark-mode .announcement-preview label { color: #94a3b8; }
+        body.dark-mode .announcement-preview .preview-container {
+            background: #0b1120; border-color: #263449;
+        }
+        body.dark-mode .form-actions { border-top-color: #263449; }
+
+        /* 主题切换按钮 -------------------------------------------- */
+        #darkModeBtn.admin-theme-toggle {
+            position: fixed;
+            right: 22px;
+            bottom: 22px;
+            z-index: 4000;
+            width: 46px;
+            height: 46px;
+            border-radius: 50%;
+            border: 1px solid rgba(251,191,36,.42);
+            background: rgba(30,41,59,.9);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            color: #fbbf24;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            padding: 0;
+            margin: 0;
+            box-shadow: 0 8px 24px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.08);
+            transition: transform .25s cubic-bezier(.4,0,.2,1), box-shadow .25s, background .25s;
+        }
+        #darkModeBtn.admin-theme-toggle:hover {
+            transform: translateY(-3px) rotate(-14deg);
+            background: rgba(51,65,85,.95);
+            box-shadow: 0 14px 32px rgba(0,0,0,.55), 0 0 0 4px rgba(251,191,36,.1);
+        }
+        #darkModeBtn.admin-theme-toggle .material-icons { font-size: 22px; }
+        body:not(.dark-mode) #darkModeBtn.admin-theme-toggle {
+            background: rgba(255,255,255,.92);
+            border-color: rgba(99,102,241,.35);
+            color: #4f46e5;
+            box-shadow: 0 8px 24px rgba(15,23,42,.18);
+        }
+    </style>
+
+    <!-- ============================================================
+         顶部实时时钟 + 日期筛选器
+         JS 只负责填入 .ios-datetime 结构，这里负责把它做漂亮。
+         ID 前缀保证优先级高于 admin.js 运行时注入的样式。
+         ============================================================ -->
+    <style id="admin-datetime-style">
+        /* ---------- 实时时钟卡片 ---------- */
+        #currentDateTime {
+            --dt-bg: rgba(30,41,59,.92);
+            --dt-bg2: rgba(15,23,42,.92);
+            --dt-border: #263449;
+            --dt-icon-bg: rgba(59,130,246,.14);
+            --dt-icon-border: rgba(59,130,246,.25);
+            --dt-icon: #60a5fa;
+            --dt-time: #f8fafc;
+            --dt-sec: #60a5fa;
+            --dt-date: #94a3b8;
+            --dt-chip-bg: rgba(59,130,246,.18);
+            --dt-chip-border: rgba(96,165,250,.3);
+            --dt-chip-text: #bfdbfe;
+            --dt-dot: #22c55e;
+            --dt-dot-glow: rgba(34,197,94,.18);
+            flex-shrink: 0;
+        }
+        body:not(.dark-mode) #currentDateTime {
+            --dt-bg: #ffffff;
+            --dt-bg2: #f8fafc;
+            --dt-border: #e2e8f0;
+            --dt-icon-bg: #eff6ff;
+            --dt-icon-border: #bfdbfe;
+            --dt-icon: #2563eb;
+            --dt-time: #0f172a;
+            --dt-sec: #2563eb;
+            --dt-date: #64748b;
+            --dt-chip-bg: #eff6ff;
+            --dt-chip-border: #bfdbfe;
+            --dt-chip-text: #1d4ed8;
+            --dt-dot: #10b981;
+            --dt-dot-glow: rgba(16,185,129,.18);
+        }
+        #currentDateTime .ios-datetime {
+            position: relative;
+            display: grid;
+            grid-template-columns: auto auto;
+            grid-template-rows: auto auto;
+            align-items: center;
+            column-gap: 13px;
+            row-gap: 1px;
+            padding: 8px 18px 8px 9px;
+            border-radius: 14px;
+            background: linear-gradient(135deg, var(--dt-bg), var(--dt-bg2));
+            border: 1px solid var(--dt-border);
+            box-shadow: 0 6px 20px -12px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.04);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            transition: transform .2s ease, box-shadow .2s ease;
+        }
+        #currentDateTime .ios-datetime:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 10px 26px -12px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.06);
+        }
+        /* 左侧时钟图标 */
+        #currentDateTime .ios-datetime::before {
+            content: 'schedule';
+            font-family: 'Material Icons';
+            font-weight: normal;
+            grid-row: 1 / 3;
+            width: 42px;
+            height: 42px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+            background: var(--dt-icon-bg);
+            border: 1px solid var(--dt-icon-border);
+            color: var(--dt-icon);
+            font-size: 23px;
+            line-height: 1;
+        }
+        #currentDateTime .ios-time {
+            font-size: 23px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: .01em;
+            line-height: 1.15;
+            color: var(--dt-time);
+            text-align: left;
+            white-space: nowrap;
+        }
+        #currentDateTime .ios-time .seconds {
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--dt-sec);
+            opacity: .9;
+        }
+        #currentDateTime .ios-time .ampm {
+            display: inline-block;
+            margin-left: 7px;
+            padding: 2px 6px;
+            border-radius: 6px;
+            background: var(--dt-chip-bg);
+            border: 1px solid var(--dt-chip-border);
+            color: var(--dt-chip-text);
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: .06em;
+            vertical-align: 3px;
+        }
+        #currentDateTime .ios-date {
+            font-size: 11.5px;
+            font-weight: 500;
+            color: var(--dt-date);
+            letter-spacing: .02em;
+            text-align: left;
+            white-space: nowrap;
+        }
+        /* 左侧绿色呼吸点，表示实时 */
+        #currentDateTime .ios-date::before {
+            content: '';
+            display: inline-block;
+            width: 6px;
+            height: 6px;
+            margin-right: 7px;
+            border-radius: 50%;
+            background: var(--dt-dot);
+            box-shadow: 0 0 0 3px var(--dt-dot-glow);
+            vertical-align: 1px;
+            animation: dt-live-pulse 2s ease-in-out infinite;
+        }
+        @keyframes dt-live-pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50%      { opacity: .45; transform: scale(.82); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #currentDateTime .ios-date::before { animation: none; }
+        }
+
+        /* ---------- 日期筛选器 ---------- */
+        .date-selector {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 4px 10px 4px 11px;
+            border-radius: 10px;
+            transition: border-color .2s ease, box-shadow .2s ease;
+        }
+        .date-selector label { margin-right: 0; display: flex; align-items: center; }
+        .date-selector .material-icons { font-size: 19px; }
+        .date-selector input[type="date"] {
+            font-size: 13px;
+            font-weight: 500;
+            width: 138px;
+            padding: 6px 2px;
+        }
+        .date-selector:focus-within {
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59,130,246,.15);
+        }
+        body.dark-mode .date-selector { background: #0f172a; border-color: #334155; }
+        body.dark-mode .date-selector .material-icons { color: #60a5fa; }
+        body.dark-mode .date-selector input[type="date"] {
+            color: #e2e8f0;
+            color-scheme: dark;
+        }
+        body.dark-mode .date-selector input[type="date"]::-webkit-calendar-picker-indicator {
+            filter: invert(.75);
+            opacity: .8;
+            cursor: pointer;
+        }
+        body:not(.dark-mode) .date-selector { background: #f8fafc; border-color: #e2e8f0; }
+        body:not(.dark-mode) .date-selector .material-icons { color: #2563eb; }
+        body:not(.dark-mode) .date-selector input[type="date"] { color: #0f172a; }
+
+        /* ---------- 窄屏 ---------- */
+        @media (max-width: 720px) {
+            #currentDateTime .ios-datetime { padding: 6px 12px 6px 7px; column-gap: 10px; }
+            #currentDateTime .ios-datetime::before { width: 34px; height: 34px; font-size: 19px; border-radius: 10px; }
+            #currentDateTime .ios-time { font-size: 19px; }
+            #currentDateTime .ios-time .seconds { font-size: 13px; }
+            #currentDateTime .ios-date { font-size: 10.5px; }
+        }
+    </style>
 </head>
-<body>
+<body class="dark-mode">
+    <button type="button" id="darkModeBtn" class="admin-theme-toggle" title="Toggle Dark Mode" aria-label="Toggle dark mode">
+        <i class="material-icons" id="darkModeIcon">light_mode</i>
+    </button>
     <div class="pos-container">
         <div class="sidebar">
             <div class="admin-profile">
@@ -3850,5 +4385,25 @@
     <script src="../js/admin.js?v=4.0.34"></script>
     <script src="../js/cashier-names.js?v=1.0.0"></script>
     <script src="../js/cashier-avatars.js?v=1.0.0"></script>
+
+    <!-- Admin dark mode: 与 POS 页面共用 localStorage 'darkMode'，默认深色 -->
+    <script>
+        (function () {
+            var btn = document.getElementById('darkModeBtn');
+            var icon = document.getElementById('darkModeIcon');
+            var stored = null;
+            try { stored = localStorage.getItem('darkMode'); } catch (e) {}
+            var wantDark = stored !== 'false';
+            document.body.classList.toggle('dark-mode', wantDark);
+            if (icon) icon.textContent = wantDark ? 'light_mode' : 'dark_mode';
+            if (btn) {
+                btn.addEventListener('click', function () {
+                    var isDark = document.body.classList.toggle('dark-mode');
+                    if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
+                    try { localStorage.setItem('darkMode', String(isDark)); } catch (e) {}
+                });
+            }
+        })();
+    </script>
 </body>
 </html>
