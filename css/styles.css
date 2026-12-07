@@ -2271,11 +2271,19 @@ tr:hover {
     text-overflow: ellipsis;
 }
 
-/* Product Multi-select Dropdown */
+/* Product Multi-select Dropdown - larger panel for long product lists */
 .product-dropdown-popup {
-    min-width: 260px;
-    max-width: 340px;
-    padding: 10px;
+    width: 420px;
+    min-width: 320px;
+    max-width: calc(100vw - 48px);
+    padding: 12px;
+}
+
+@media (max-width: 640px) {
+    .product-dropdown-popup {
+        width: calc(100vw - 48px);
+        min-width: 0;
+    }
 }
 
 .dropdown-search-wrapper {
@@ -2344,7 +2352,7 @@ tr:hover {
 }
 
 .product-dropdown-list {
-    max-height: 240px;
+    max-height: 360px;
     overflow-y: auto;
     padding: 2px 0;
 }

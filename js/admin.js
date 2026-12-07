@@ -5022,6 +5022,12 @@ function initializeFirebase() {
 // 新的销售汇总功能
 let currentSalesSummary = []; // 存储当前销售汇总数据
 let currentSalesData = {}; // 存储原始销售数据
+// 查询稳定性：同一日期反复查询必须得到相同结果。
+// 旧逻辑在超时后静默返回 {}（等同于「这天没有销售」），且多个并发查询会互相覆盖，
+// 导致 Total Sales 每次都不同。这里用请求序号丢弃过期响应，用加载锁阻止重复提交。
+let summaryLoadSeq = 0;          // 单调递增的请求序号
+let summaryLoading = false;      // 是否有查询正在进行
+const SUMMARY_QUERY_TIMEOUT_MS = 15000; // 全局查询超时；超时只提示错误，不伪造空数据
 let summaryChart = null; // Chart.js 实例
 let currentViewMode = 'table'; // 当前视图模式
 let currentSummaryActiveTab = 'crosstab'; // 'crosstab' (默认动态交叉报表), 'storesales' (每间店总销售) 或 'table' (标准汇总)
@@ -5121,18 +5127,24 @@ function promiseWithTimeout(promise, ms = 4500, fallbackVal = {}) {
     ]);
 }
 
-// 获取特定店铺在日期范围内的所有销售明细（使用复合key避免跨店铺/日期覆盖，单项加超时与错误保护）
+// 获取特定店铺在日期范围内的所有销售明细（使用复合key避免跨店铺/日期覆盖）
+// 重要：任何一天读取失败都必须让整份报表失败，绝不能把失败当成「当天零销售」，
+// 否则同一日期反复查询的 Total Sales 会忽大忽小。
 function getStoreSaleDetailsForRange(storeId, startDateStr, endDateStr) {
     const dates = getDatesInRange(startDateStr, endDateStr);
+    const failedDates = [];
     const promises = dates.map(date => {
-        const query = getStoreSaleDetails(storeId, date)
+        return getStoreSaleDetails(storeId, date)
             .catch(err => {
                 console.warn(`Failed to fetch store sales for ${storeId} on ${date}:`, err);
+                failedDates.push(date);
                 return {};
             });
-        return promiseWithTimeout(query, 3500, {});
     });
     return Promise.all(promises).then(results => {
+        if (failedDates.length > 0) {
+            throw new Error(`店铺 ${storeId} 有 ${failedDates.length} 天销售数据读取失败（${failedDates.slice(0, 3).join(', ')}...）`);
+        }
         let allSales = {};
         results.forEach((daySales, idx) => {
             const date = dates[idx];
@@ -5147,20 +5159,18 @@ function getStoreSaleDetailsForRange(storeId, startDateStr, endDateStr) {
             }
         });
         return allSales;
-    }).catch(err => {
-        console.warn(`getStoreSaleDetailsForRange error:`, err);
-        return {};
     });
 }
 
-// 并发加载所有店铺在日期范围内的销售数据（使用复合key彻底避免ID冲突与数据重复，防止网络超时卡死）
+// 并发加载所有店铺在日期范围内的销售数据（使用复合key彻底避免ID冲突与数据重复）
+// 同 getStoreSaleDetailsForRange：单日查询失败必须暴露为错误，不能静默按 0 处理。
 function loadAllStoresSalesForSummaryRange(startDateStr, endDateStr) {
     // 优先使用内存中已加载的 stores 字典，无需重复通过网络请求 getAllStores
     const getStoreIdsPromise = (stores && Object.keys(stores).length > 0)
         ? Promise.resolve(Object.keys(stores))
         : getAllStores().then(storeList => Object.keys(storeList || {})).catch(() => []);
 
-    return promiseWithTimeout(getStoreIdsPromise, 2500, []).then(storeIds => {
+    return getStoreIdsPromise.then(storeIds => {
         // 如果没有店铺信息，尝试从当前已知店铺回退
         const activeIds = (storeIds && storeIds.length > 0) ? storeIds : Object.keys(stores || {});
         if (activeIds.length === 0) {
@@ -5169,6 +5179,7 @@ function loadAllStoresSalesForSummaryRange(startDateStr, endDateStr) {
 
         const dates = getDatesInRange(startDateStr, endDateStr);
         const promises = [];
+        const failedQueries = [];
         
         activeIds.forEach(storeId => {
             dates.forEach(date => {
@@ -5190,14 +5201,18 @@ function loadAllStoresSalesForSummaryRange(startDateStr, endDateStr) {
                     })
                     .catch(err => {
                         console.warn(`Query failed for store ${storeId} on ${date}:`, err);
+                        failedQueries.push(`${storeId}/${date}`);
                         return {};
                     });
 
-                promises.push(promiseWithTimeout(query, 3500, {}));
+                promises.push(query);
             });
         });
         
         return Promise.all(promises).then(results => {
+            if (failedQueries.length > 0) {
+                throw new Error(`有 ${failedQueries.length} 项销售数据读取失败（${failedQueries.slice(0, 3).join(', ')}...）`);
+            }
             let allSales = {};
             results.forEach(storeDaySales => {
                 if (storeDaySales && typeof storeDaySales === 'object') {
@@ -5206,9 +5221,6 @@ function loadAllStoresSalesForSummaryRange(startDateStr, endDateStr) {
             });
             return allSales;
         });
-    }).catch(err => {
-        console.warn(`loadAllStoresSalesForSummaryRange error:`, err);
-        return {};
     });
 }
 
@@ -5230,6 +5242,48 @@ function updateStoreDropdownLabel() {
     } else {
         label.textContent = `${checked.length} stores`;
     }
+}
+
+// 当前选中的门店 ID 列表（空数组 = 全部门店）
+function getSummarySelectedStoreIds() {
+    return getSelectedSummaryStores().map(id => String(id));
+}
+
+// 根据当前门店选择，从已登记商品库（store_products）中取出可用商品。
+// 未选择具体门店时返回全部商品；选择门店后只返回这些门店下的商品。
+function getRegisteredProductsForSelectedStores() {
+    const selectedStoreIds = getSummarySelectedStoreIds();
+    const selectedStoreSet = selectedStoreIds.length ? new Set(selectedStoreIds) : null;
+    const groupBy = document.getElementById('summaryGroupBy')?.value || 'name';
+    const source = (window.products && Object.keys(window.products).length > 0)
+        ? window.products
+        : (typeof products === 'object' ? products : {});
+
+    const result = {};
+    Object.values(source || {}).forEach(prod => {
+        if (!prod) return;
+        const storeId = String(prod.store_id ?? '').trim();
+        if (selectedStoreSet && !selectedStoreSet.has(storeId)) return;
+
+        const pName = String(prod.name || prod.productName || '').trim();
+        const pId = String(prod.original_id || prod.id || '').trim();
+        if (!pName && !pId) return;
+
+        const groupKey = groupBy === 'id' ? (pId || pName) : (pName || pId);
+        if (!groupKey) return;
+
+        if (!result[groupKey]) {
+            result[groupKey] = {
+                key: groupKey,
+                name: pName || pId,
+                id: pId || '-',
+                category: prod.category || 'Uncategorized',
+                price: parseFloat(prod.price) || 0
+            };
+        }
+    });
+
+    return Object.values(result);
 }
 
 // Populate store multi-select checkbox list
@@ -5268,6 +5322,7 @@ function populateSummaryStoreCheckboxes() {
                 allCheckbox.indeterminate = checkedCbs.length > 0 && checkedCbs.length < allCbs.length;
             }
             updateStoreDropdownLabel();
+            onSummaryStoreSelectionChanged();
         });
     });
     
@@ -5280,6 +5335,7 @@ function populateSummaryStoreCheckboxes() {
                 cb.checked = newAllCb.checked;
             });
             updateStoreDropdownLabel();
+            onSummaryStoreSelectionChanged();
         });
     }
     
@@ -5311,9 +5367,10 @@ function populateSummaryStoreCheckboxes() {
 }
 
 // 动态载入商品筛选下拉列表
-function populateSummaryProductCheckboxes(productsList) {
+// preserveSelection=true 时，门店/分类切换后尽量保留用户已勾选的商品
+function populateSummaryProductCheckboxes(productsList, preserveSelection = false) {
     const list = document.getElementById('summaryProductCheckboxList');
-    const allCheckbox = document.getElementById('summaryProductAll');
+    let allCheckbox = document.getElementById('summaryProductAll');
     const trigger = document.getElementById('productDropdownTrigger');
     const popup = document.getElementById('productDropdownPopup');
     const searchInput = document.getElementById('summaryProductSearchInput');
@@ -5322,6 +5379,15 @@ function populateSummaryProductCheckboxes(productsList) {
     const deselectAllBtn = document.getElementById('productDeselectAllBtn');
 
     if (!list) return;
+
+    // 重建列表前记录已有选择（"All Products" 被勾选时视为全选，无需记录）
+    let preservedKeys = null;
+    if (preserveSelection && allCheckbox && !allCheckbox.checked) {
+        preservedKeys = new Set(
+            Array.from(list.querySelectorAll('.product-checkbox-individual:checked')).map(cb => cb.value)
+        );
+    }
+
     list.innerHTML = '';
     crosstabRawProductsList = productsList || [];
 
@@ -5332,12 +5398,13 @@ function populateSummaryProductCheckboxes(productsList) {
         label.className = 'store-checkbox-item';
         label.dataset.name = (prod.name || '').toLowerCase();
         label.dataset.id = (prod.id || '').toLowerCase();
+        label.dataset.category = (prod.category || 'Uncategorized');
 
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.value = prod.key;
         cb.className = 'product-checkbox-individual';
-        cb.checked = true;
+        cb.checked = preservedKeys ? preservedKeys.has(prod.key) : true;
 
         const span = document.createElement('span');
         span.className = 'store-checkbox-label';
@@ -5350,9 +5417,10 @@ function populateSummaryProductCheckboxes(productsList) {
         cb.addEventListener('change', () => {
             const allCbs = list.querySelectorAll('.product-checkbox-individual');
             const checkedCbs = list.querySelectorAll('.product-checkbox-individual:checked');
-            if (allCheckbox) {
-                allCheckbox.checked = checkedCbs.length === allCbs.length;
-                allCheckbox.indeterminate = checkedCbs.length > 0 && checkedCbs.length < allCbs.length;
+            const ac = document.getElementById('summaryProductAll');
+            if (ac) {
+                ac.checked = allCbs.length > 0 && checkedCbs.length === allCbs.length;
+                ac.indeterminate = checkedCbs.length > 0 && checkedCbs.length < allCbs.length;
             }
             updateProductDropdownLabel();
             renderCrossTabReport();
@@ -5362,7 +5430,10 @@ function populateSummaryProductCheckboxes(productsList) {
     if (allCheckbox) {
         const newAllCb = allCheckbox.cloneNode(true);
         allCheckbox.parentNode.replaceChild(newAllCb, allCheckbox);
-        newAllCb.checked = true;
+        allCheckbox = newAllCb;
+        const checkedCount = list.querySelectorAll('.product-checkbox-individual:checked').length;
+        newAllCb.checked = crosstabRawProductsList.length > 0 && checkedCount === crosstabRawProductsList.length;
+        newAllCb.indeterminate = checkedCount > 0 && checkedCount < crosstabRawProductsList.length;
         newAllCb.addEventListener('change', () => {
             list.querySelectorAll('.product-checkbox-individual').forEach(cb => {
                 cb.checked = newAllCb.checked;
@@ -5429,6 +5500,38 @@ function populateSummaryProductCheckboxes(productsList) {
     }
 
     updateProductDropdownLabel();
+}
+
+// 当前分类筛选值（空 / all = 全部分类）
+function getSelectedSummaryCategory() {
+    return document.getElementById('summaryCategory')?.value || 'all';
+}
+
+// 按当前分类重新生成商品筛选列表（商品来源仍是当前门店下的报表矩阵）
+function refreshSummaryProductFilterList(preserveSelection = false) {
+    const category = getSelectedSummaryCategory();
+    const productList = Object.values(currentCrossTabMatrix || {})
+        .filter(prod => category === 'all' || (prod.category || 'Uncategorized') === category)
+        .map(prod => ({
+            key: prod.key,
+            name: prod.name,
+            id: prod.id,
+            category: prod.category || 'Uncategorized'
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+    populateSummaryProductCheckboxes(productList, preserveSelection);
+}
+
+// 门店选择变化：商品列表、分类列表与报表同时联动（本地重算，不重复查询 Firebase）
+function onSummaryStoreSelectionChanged() {
+    generateSalesSummary(currentSalesData || {}, { preserveProductSelection: true });
+}
+
+// 分类变化：只显示该分类商品，并保留仍有效的商品勾选状态
+function onSummaryCategoryChange() {
+    refreshSummaryProductFilterList(true);
+    renderCurrentView();
 }
 
 // 更新商品下拉框触发按钮文案
@@ -5914,38 +6017,62 @@ function applySalesToSummaryView(sales) {
     }
 }
 
-// Refresh and reload sales summary data with robust timeout and guaranteed loading dismissal
+// Refresh and reload sales summary data — 同一日期重复查询必须得到相同结果
 function refreshSalesSummary() {
     const startDate = document.getElementById('summaryStartDate')?.value;
     const endDate = document.getElementById('summaryEndDate')?.value;
     const selectedStores = getSelectedSummaryStores(); // [] = all, [id,...] = specific
-    
+
     if (!startDate || !endDate) {
         alert('Please select a complete date range!');
         return;
     }
+    // 防止重复点击 Query 造成多个查询并发、旧结果覆盖新结果
+    if (summaryLoading) {
+        console.warn('[Sales Summary] 已有查询在进行中，忽略重复请求');
+        return;
+    }
+
+    const seq = ++summaryLoadSeq;
+    const queryBtn = document.getElementById('summaryApplyFiltersBtn');
+    summaryLoading = true;
+    if (queryBtn) queryBtn.disabled = true;
+    showSummaryLoadingState(true);
+
+    const isCurrent = () => seq === summaryLoadSeq;
+    const settle = () => {
+        showSummaryLoadingState(false);
+        if (queryBtn) queryBtn.disabled = false;
+        summaryLoading = false;
+    };
+    const fail = (message) => {
+        if (!isCurrent()) return;
+        console.error('[Sales Summary]', message);
+        settle();
+        showSummaryLoadError(message + '（本次未更新报表，仍显示上一次结果）');
+    };
+    const apply = (sales) => {
+        if (!isCurrent()) return; // 过期响应直接丢弃，避免后到的旧结果覆盖新结果
+        settle();
+        console.log('Sales data loaded for summary range:', Object.keys(sales || {}).length, 'orders');
+        applySalesToSummaryView(sales);
+    };
 
     // 离线导入模式：直接从内存里的 JSON 取数，完全不碰 Firebase
     if (importedMode && importedSalesDb) {
-        showSummaryLoadingState(true);
         try {
             const result = extractSalesFromImport(importedSalesDb.roots, startDate, endDate, selectedStores);
             console.log('[Import JSON] extracted', result.orders, 'orders from', importedSalesDb.fileName);
-            applySalesToSummaryView(result.sales);
+            apply(result.sales);
         } catch (err) {
-            console.error('[Import JSON] extraction failed:', err);
             setImportStatus('error', '从文件里取数失败：' + (err.message || err));
-        } finally {
-            showSummaryLoadingState(false);
+            fail('从文件里取数失败：' + (err.message || err));
         }
         return;
     }
-    
-    showSummaryLoadingState(true);
-    
+
     let salesPromise;
     if (selectedStores.length === 0) {
-        // All stores
         salesPromise = loadAllStoresSalesForSummaryRange(startDate, endDate);
     } else if (selectedStores.length === 1) {
         salesPromise = getStoreSaleDetailsForRange(selectedStores[0], startDate, endDate);
@@ -5958,24 +6085,15 @@ function refreshSalesSummary() {
             return merged;
         });
     }
-    
-    // 全局 5 秒超时保护：无论网络状态或 Firebase 如何，绝对不会长时间卡在 Loading
-    promiseWithTimeout(salesPromise, 5000, {})
+
+    // 超时只提示错误并保留上一次结果；不再用 {} 冒充「零销售」
+    promiseWithTimeout(salesPromise, SUMMARY_QUERY_TIMEOUT_MS, null)
         .then(sales => {
-            console.log('Sales data loaded for summary range:', sales);
-            if (!sales || Object.keys(sales).length === 0) {
-                console.log('No sales records in range:', startDate, 'to', endDate);
+            if (sales === null) {
+                fail('查询超时或读取失败，请缩小日期范围或稍后重试');
+                return;
             }
-            applySalesToSummaryView(sales);
-        })
-        .catch(error => {
-            console.error('Failed to load sales data for summary range:', error);
-            currentSalesData = {};
-            generateSalesSummary({});
-        })
-        .finally(() => {
-            // 无论成功、失败还是超时，必定解除 Loading 状态
-            showSummaryLoadingState(false);
+            apply(sales);
         });
 }
 
@@ -6038,9 +6156,25 @@ function showSalesSummary() {
 // 显示/隐藏加载状态
 function showSummaryLoadingState(show) {
     const loadingState = document.getElementById('summaryLoadingState');
-    if (loadingState) {
-        loadingState.style.display = show ? 'flex' : 'none';
+    if (!loadingState) return;
+    if (show) {
+        // 每次查询都重置为 spinner，避免上一次的错误提示残留
+        loadingState.innerHTML = '<div class="loading-spinner"><i class="material-icons">hourglass_empty</i></div><div class="loading-text">Loading sales data, please wait...</div>';
+        loadingState.style.display = 'flex';
+    } else {
+        loadingState.style.display = 'none';
     }
+}
+
+// 查询失败/超时：明确提示，绝不把报表覆盖成 0 或空数据
+function showSummaryLoadError(message) {
+    const loadingState = document.getElementById('summaryLoadingState');
+    if (!loadingState) {
+        console.error('[Sales Summary]', message);
+        return;
+    }
+    loadingState.innerHTML = '<div class="loading-spinner"><i class="material-icons" style="color:#ef4444;">error_outline</i></div><div class="loading-text" style="color:#ef4444;">' + escapeHtml(message) + '</div>';
+    loadingState.style.display = 'flex';
 }
 
 // 显示错误信息
@@ -6057,7 +6191,7 @@ function showSummaryError(message) {
 }
 
 // 核心计算函数：构建多店铺商品动态交叉报表矩阵 (Product Sales Analysis Matrix)
-function buildCrossTabMatrix(sales) {
+function buildCrossTabMatrix(sales, options = {}) {
     sales = (sales && typeof sales === 'object') ? sales : {};
     // 安全转字符串：Firebase 中商品 ID 常为数字，直接 .trim() 会抛错导致整份报表归零
     const toStr = v => (v === undefined || v === null) ? '' : String(v).trim();
@@ -6091,36 +6225,27 @@ function buildCrossTabMatrix(sales) {
     const productMatrix = {};
     const processedSaleKeys = new Set();
 
-    // 2. 预先注入系统已登记的真实商品库 (products)
-    // 确保无论当前所选日期是否有交易，用户自己的真实商品都会完整显示在交叉报表与商品筛选下拉框中
-    const registeredProducts = (window.products && Object.keys(window.products).length > 0) ? window.products : (typeof products === 'object' ? products : {});
-    if (registeredProducts && typeof registeredProducts === 'object') {
-        Object.values(registeredProducts).forEach(prod => {
-            if (!prod) return;
-            const pName = toStr(prod.name || prod.productName);
-            const pId = toStr(prod.original_id || prod.id);
-            if (!pName && !pId) return;
-            const groupKey = groupBy === 'id' ? (pId || pName) : (pName || pId);
-            if (!groupKey) return;
-
-            if (!productMatrix[groupKey]) {
-                productMatrix[groupKey] = {
-                    key: groupKey,
-                    name: pName || pId,
-                    id: pId || '-',
-                    unitPrice: parseFloat(prod.price) || 0,
-                    category: prod.category || 'Uncategorized',
-                    stores: {},
-                    totalQty: 0,
-                    totalSales: 0,
-                    ids: new Set()
-                };
-            }
-            if (pId) productMatrix[groupKey].ids.add(pId);
-            if (prod.price) productMatrix[groupKey].unitPrice = parseFloat(prod.price);
-            if (prod.category) productMatrix[groupKey].category = prod.category;
-        });
-    }
+    // 2. 只注入「当前所选门店」下已登记的商品，不再把全局商品库全部塞进报表与筛选框
+    getRegisteredProductsForSelectedStores().forEach(prod => {
+        const groupKey = prod.key;
+        if (!groupKey) return;
+        if (!productMatrix[groupKey]) {
+            productMatrix[groupKey] = {
+                key: groupKey,
+                name: prod.name,
+                id: prod.id || '-',
+                unitPrice: prod.price || 0,
+                category: prod.category || 'Uncategorized',
+                stores: {},
+                totalQty: 0,
+                totalSales: 0,
+                ids: new Set()
+            };
+        }
+        if (prod.id && prod.id !== '-') productMatrix[groupKey].ids.add(prod.id);
+        if (prod.price) productMatrix[groupKey].unitPrice = prod.price;
+        if (prod.category) productMatrix[groupKey].category = prod.category;
+    });
 
     // 3. 遍历订单数据，准确累加各店铺的销售数量及净销售额
     let matchedOrders = 0;
@@ -6219,14 +6344,14 @@ function buildCrossTabMatrix(sales) {
 
     currentCrossTabMatrix = productMatrix;
 
-    // 填充商品筛选下拉框
-    const productList = Object.values(productMatrix).map(p => ({
-        key: p.key,
-        name: p.name,
-        id: p.id
-    })).sort((a, b) => a.name.localeCompare(b.name));
+    // 分类选项只来自当前门店下可见的商品，并保留用户已选的有效分类
+    const visibleCategories = Array.from(new Set(
+        Object.values(productMatrix).map(p => p.category || 'Uncategorized')
+    )).sort();
+    updateCategoryFilter(visibleCategories);
 
-    populateSummaryProductCheckboxes(productList);
+    // 填充商品筛选下拉框（按当前分类过滤）
+    refreshSummaryProductFilterList(options.preserveProductSelection === true);
 }
 
 // 渲染 Product Sales Analysis 动态交叉报表
@@ -6237,12 +6362,18 @@ function renderCrossTabReport() {
     if (!thead || !tbody || !tfoot) return;
 
     const selectedProductKeys = getSelectedSummaryProducts();
+    const categoryFilter = getSelectedSummaryCategory();
     let filtered = Object.values(currentCrossTabMatrix || {});
 
     // 1. 商品多选下拉筛选
     if (selectedProductKeys.length > 0) {
         const allowedSet = new Set(selectedProductKeys);
         filtered = filtered.filter(p => allowedSet.has(p.key));
+    }
+
+    // 1b. 分类筛选（与门店、商品筛选叠加生效）
+    if (categoryFilter !== 'all') {
+        filtered = filtered.filter(p => (p.category || 'Uncategorized') === categoryFilter);
     }
 
     // 2. 表格上方实时快捷搜索
@@ -6359,9 +6490,9 @@ function renderCrossTabReport() {
 }
 
 // 生成销售汇总
-function generateSalesSummary(sales) {
-    // 1. 构建动态交叉报表数据（自动包含真实商品库）
-    buildCrossTabMatrix(sales || {});
+function generateSalesSummary(sales, options = {}) {
+    // 1. 构建动态交叉报表数据（商品来源已按当前门店过滤）
+    buildCrossTabMatrix(sales || {}, options);
 
     // 2. 构建每间店销售总览数据 (Store Total Sales)
     currentStoreSalesData = buildStoreSalesSummary(sales || {}, currentActiveStores);
@@ -6373,34 +6504,27 @@ function generateSalesSummary(sales) {
     const productSummary = {};
     const categories = new Set();
 
-    // 预注入真实商品库，确保列表展示真实商品
-    const registeredProducts = (window.products && Object.keys(window.products).length > 0) ? window.products : (typeof products === 'object' ? products : {});
-    if (registeredProducts && typeof registeredProducts === 'object') {
-        Object.values(registeredProducts).forEach(prod => {
-            if (!prod) return;
-            const pName = String(prod.name || prod.productName || '').trim();
-            const pId = String(prod.original_id || prod.id || '').trim();
-            if (!pName && !pId) return;
-            const groupKey = groupBy === 'id' ? (pId || pName) : (pName || pId);
-            if (!groupKey) return;
-            const category = prod.category || 'Uncategorized';
-            categories.add(category);
+    // 只预注入当前门店下已登记的商品，避免标准汇总里混入其他门店的商品
+    getRegisteredProductsForSelectedStores().forEach(prod => {
+        const groupKey = prod.key;
+        if (!groupKey) return;
+        const category = prod.category || 'Uncategorized';
+        categories.add(category);
 
-            if (!productSummary[groupKey]) {
-                productSummary[groupKey] = {
-                    id: pId || '-',
-                    name: pName || pId,
-                    category: category,
-                    totalQuantity: 0,
-                    totalRevenue: 0,
-                    unitPrice: parseFloat(prod.price) || 0,
-                    saleCount: 0,
-                    ids: new Set()
-                };
-            }
-            if (pId) productSummary[groupKey].ids.add(pId);
-        });
-    }
+        if (!productSummary[groupKey]) {
+            productSummary[groupKey] = {
+                id: prod.id || '-',
+                name: prod.name,
+                category: category,
+                totalQuantity: 0,
+                totalRevenue: 0,
+                unitPrice: prod.price || 0,
+                saleCount: 0,
+                ids: new Set()
+            };
+        }
+        if (prod.id && prod.id !== '-') productSummary[groupKey].ids.add(prod.id);
+    });
 
     // 处理实际销售订单（若有订单数据）
     if (sales && typeof sales === 'object') {
@@ -7532,7 +7656,7 @@ function initSalesSummaryEventListeners() {
     const minQuantitySelect = document.getElementById('summaryMinQuantity');
     
     if (categorySelect) {
-        categorySelect.addEventListener('change', () => renderCurrentView());
+        categorySelect.addEventListener('change', () => onSummaryCategoryChange());
     }
     
     if (minQuantitySelect) {

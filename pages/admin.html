@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>POS System - Admin</title>
-    <link rel="stylesheet" href="../css/styles.css?v=4.0.9">
+    <link rel="stylesheet" href="../css/styles.css?v=4.0.10">
     <!-- 添加字体图标 -->
     <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap">
@@ -3918,6 +3918,14 @@
                         </div>
                     </div>
 
+                    <!-- Category Multi-filter (linked to store + product) -->
+                    <div class="control-group category-filter-group">
+                        <label><i class="material-icons">category</i> Filter by Category</label>
+                        <select id="summaryCategory" class="summary-select">
+                            <option value="all">All Categories</option>
+                        </select>
+                    </div>
+
                     <!-- Sort -->
                     <div class="control-group">
                         <label><i class="material-icons">sort</i> Sort By</label>
@@ -4382,7 +4390,7 @@
     <script src="../js/database.js"></script>
     <script src="../js/network-monitor.js"></script>
     <script src="../js/sw-helper.js"></script>
-    <script src="../js/admin.js?v=4.0.34"></script>
+    <script src="../js/admin.js?v=4.0.36"></script>
     <script src="../js/cashier-names.js?v=1.0.0"></script>
     <script src="../js/cashier-avatars.js?v=1.0.0"></script>
 

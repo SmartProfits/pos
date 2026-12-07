@@ -844,6 +844,193 @@
             color: #f87171;
         }
 
+        /* ===== 任意组合支付：动态金额行 + 每行银行 ===== */
+        .split-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 7px;
+        }
+
+        .split-head-title {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 11.5px;
+            font-weight: 800;
+            color: #475569;
+            letter-spacing: .2px;
+        }
+
+        .split-head-title i {
+            font-size: 16px;
+            color: #3498db;
+        }
+
+        .split-mini-btn {
+            flex: 0 0 auto;
+            margin: 0 !important;
+            padding: 4px 9px !important;
+            width: auto !important;
+            height: auto !important;
+            border: 1px solid #bfdbfe !important;
+            border-radius: 6px !important;
+            background: #eff6ff !important;
+            color: #1d4ed8 !important;
+            font-family: inherit !important;
+            font-size: 10.5px !important;
+            font-weight: 700 !important;
+            line-height: 1.2 !important;
+            box-shadow: none !important;
+            cursor: pointer;
+        }
+
+        .split-mini-btn:hover {
+            background: #dbeafe !important;
+        }
+
+        .split-pay-row {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            padding: 7px 8px;
+            border: 1px solid #eef2f7;
+            border-radius: 9px;
+            background: #fff;
+        }
+
+        .split-pay-row + .split-pay-row {
+            margin-top: 6px;
+        }
+
+        .split-pay-row.is-auto {
+            border-color: #bfdbfe;
+            background: #f8fbff;
+        }
+
+        .split-pay-row .split-row > label {
+            min-width: 80px;
+        }
+
+        .split-row-tag {
+            flex: 0 0 auto;
+            padding: 2px 5px;
+            border-radius: 4px;
+            background: #dbeafe;
+            color: #1d4ed8;
+            font-size: 9px;
+            font-weight: 800;
+            line-height: 1.2;
+        }
+
+        .split-remove-btn {
+            flex: 0 0 auto !important;
+            width: 22px !important;
+            height: 22px !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: none !important;
+            border-radius: 5px !important;
+            background: transparent !important;
+            color: #94a3b8 !important;
+            box-shadow: none !important;
+        }
+
+        .split-remove-btn:hover {
+            background: #fee2e2 !important;
+            color: #dc2626 !important;
+        }
+
+        .split-remove-btn .material-icons {
+            font-size: 15px;
+        }
+
+        .split-bank-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding-left: 2px;
+        }
+
+        .split-bank-row > i {
+            flex: 0 0 auto;
+            font-size: 15px;
+            color: #94a3b8;
+        }
+
+        .split-bank-logo {
+            flex: 0 0 auto;
+            width: 16px;
+            height: 16px;
+            padding: 1px;
+            box-sizing: border-box;
+            object-fit: contain;
+            border-radius: 3px;
+            background: #fff;
+            border: 1px solid #eef2f7;
+        }
+
+        .split-bank-select {
+            flex: 1;
+            min-width: 0;
+            height: 28px;
+            padding: 0 6px;
+            box-sizing: border-box;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            background: #fff;
+            color: #1e293b;
+            font-family: inherit;
+            font-size: 11.5px;
+            font-weight: 600;
+        }
+
+        .split-bank-select:focus {
+            outline: none;
+            border-color: #3498db;
+            box-shadow: 0 0 0 3px rgba(52, 152, 219, .12);
+        }
+
+        body.dark-mode .split-mini-btn {
+            background: #1e3a8a !important;
+            border-color: #3b82f6 !important;
+            color: #dbeafe !important;
+        }
+
+        body.dark-mode .split-pay-row {
+            background: #0f172a;
+            border-color: #334155;
+        }
+
+        body.dark-mode .split-pay-row.is-auto {
+            border-color: #3b82f6;
+            background: #172554;
+        }
+
+        body.dark-mode .split-head-title {
+            color: #cbd5e1;
+        }
+
+        body.dark-mode .split-row-tag {
+            background: #1e3a8a;
+            color: #bfdbfe;
+        }
+
+        body.dark-mode .split-bank-select {
+            background: #1e293b;
+            border-color: #334155;
+            color: #e2e8f0;
+        }
+
+        body.dark-mode .split-bank-logo {
+            background: #f8fafc;
+            border-color: #334155;
+        }
+
         /* ===== 销售历史：编辑支付方式 ===== */
         .edit-payment-btn {
             background: linear-gradient(135deg, #f39c12, #e67e22);
@@ -882,7 +1069,28 @@
         }
 
         .epay-modal {
-            max-width: 440px;
+            max-width: 480px;
+        }
+
+        .epay-label-hint {
+            margin-left: 6px;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0;
+            text-transform: none;
+            color: #cbd5e1;
+        }
+
+        .epay-split-footer {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-top: 4px;
+        }
+
+        .epay-split-footer .split-status {
+            flex: 1;
+            min-width: 0;
         }
 
         /* 底部：左下角署名 + 右下角按钮 */
@@ -2151,41 +2359,14 @@
                                     <span>Online Banking</span>
                                 </button>
                             </div>
-                            <div class="payment-detail-row" id="paymentBankRow" style="display:none;">
-                                <label for="paymentBankBtn"><i class="material-icons">account_balance</i> Bank</label>
-                                <div class="bank-select" id="paymentBankSelect">
-                                    <button type="button" class="bank-select-btn" id="paymentBankBtn" aria-haspopup="listbox" aria-expanded="false">
-                                        <span class="bank-select-value" id="paymentBankValue"><span class="bank-select-placeholder">Select bank...</span></span>
-                                        <i class="material-icons bank-select-caret">expand_more</i>
-                                    </button>
-                                    <div class="bank-select-menu" id="paymentBankMenu" role="listbox" aria-label="Bank"></div>
-                                </div>
-                            </div>
-
-                            <!-- 分批付款：一部分付现金，剩下的用 QR / Credit Card -->
+                            <!-- 任意搭配：可同时选中 Cash / QR / Credit Card / Online Banking，逐项填金额 -->
                             <div class="payment-split" id="paymentSplitSection" style="display:none;">
-                                <label class="split-toggle" for="splitPaymentToggle">
-                                    <input type="checkbox" id="splitPaymentToggle">
-                                    <i class="material-icons">call_split</i>
-                                    <span class="split-toggle-text">Split payment (part cash)</span>
-                                </label>
-                                <div class="split-amounts" id="splitAmounts" style="display:none;">
-                                    <div class="split-row">
-                                        <label for="splitCashInput"><i class="material-icons">payments</i> Cash</label>
-                                        <div class="split-input">
-                                            <span>RM</span>
-                                            <input type="text" id="splitCashInput" inputmode="decimal" autocomplete="off" aria-label="Cash amount">
-                                        </div>
-                                    </div>
-                                    <div class="split-row">
-                                        <label for="splitNonCashInput"><i class="material-icons" id="splitNonCashIcon">qr_code_2</i> <span id="splitNonCashLabel">QR</span></label>
-                                        <div class="split-input">
-                                            <span>RM</span>
-                                            <input type="text" id="splitNonCashInput" inputmode="decimal" autocomplete="off" aria-label="Non-cash amount">
-                                        </div>
-                                    </div>
-                                    <div class="split-status" id="splitStatus"></div>
+                                <div class="split-head">
+                                    <span class="split-head-title"><i class="material-icons">call_split</i> Split payment</span>
+                                    <button type="button" class="split-mini-btn" id="splitEqualBtn">Equal split</button>
                                 </div>
+                                <div class="split-amounts" id="splitAmounts"></div>
+                                <div class="split-status" id="splitStatus"></div>
                             </div>
                         </div>
 
@@ -2542,39 +2723,17 @@
             </div>
 
             <div class="epay-group">
-                <div class="epay-label">Payment method</div>
+                <div class="epay-label">Payment methods <span class="epay-label-hint">tap to combine</span></div>
                 <div class="epay-methods" id="epayMethods"></div>
-            </div>
-
-            <div class="epay-group" id="epayNonCashGroup" style="display:none;">
-                <div class="epay-label">Non-cash part</div>
-                <div class="epay-methods epay-methods-sm" id="epayNonCashMethods"></div>
-            </div>
-
-            <div class="epay-group" id="epayBankGroup" style="display:none;">
-                <div class="epay-label">Bank</div>
-                <div class="epay-banks" id="epayBankList"></div>
             </div>
 
             <div class="epay-group" id="epaySplitGroup" style="display:none;">
                 <div class="epay-label">Split amount</div>
-                <div class="split-amounts">
-                    <div class="split-row">
-                        <label for="epaySplitCash"><i class="material-icons">payments</i> Cash</label>
-                        <div class="split-input">
-                            <span>RM</span>
-                            <input type="text" id="epaySplitCash" inputmode="decimal" autocomplete="off" aria-label="Cash amount">
-                        </div>
-                    </div>
-                    <div class="split-row">
-                        <label for="epaySplitNonCash"><i class="material-icons" id="epaySplitNonCashIcon">qr_code_2</i> <span id="epaySplitNonCashLabel">QR</span></label>
-                        <div class="split-input">
-                            <span>RM</span>
-                            <input type="text" id="epaySplitNonCash" inputmode="decimal" autocomplete="off" aria-label="Non-cash amount">
-                        </div>
-                    </div>
+                <div id="epaySplitRows"></div>
+                <div class="epay-split-footer">
+                    <button type="button" class="split-mini-btn" id="epayEqualBtn">Equal split</button>
+                    <div class="split-status" id="epaySplitStatus"></div>
                 </div>
-                <div class="split-status" id="epaySplitStatus"></div>
             </div>
 
             <div class="modal-footer epay-footer">
@@ -2850,7 +3009,7 @@
     <script src="../js/firebase-config.js"></script>
     <script src="../js/database.js"></script>
     <script src="../js/network-monitor.js"></script>
-    <script src="../js/pos.js?v=2.11"></script>
+    <script src="../js/pos.js?v=2.12"></script>
     <script>
         // 
         document.addEventListener('DOMContentLoaded', function () {

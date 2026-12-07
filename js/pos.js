@@ -28,16 +28,17 @@ let currentAnnouncement = null; // 当前活跃的公告
 let announcementBanner = null; // 公告横幅元素
 let announcementScrollingText = null; // 公告滚动文本元素
 
-// 支付方式相关状态
-let selectedPaymentMethod = 'cash'; // cash | qr | card | onlineBanking
-let selectedPaymentBank = ''; // 选中的银行（QR / Credit Card / Online Banking）
-
-// 分批付款（一部分现金 + 一部分 QR/Card/Online Banking）
-let splitPaymentEnabled = false;
-let splitCashAmount = 0;      // 现金部分
-let splitNonCashAmount = 0;   // 非现金部分（QR / Card / Online Banking）
-let splitLastEdited = 'cash'; // 用户最后改的是哪一栏：cash | noncash
-let splitTouched = false;     // 用户是否手动改过金额（没改过就按总额对半）
+// 支付方式相关状态（可多选，任意组合）
+let selectedPaymentMethods = ['cash']; // 例如 ['cash','qr','card']
+let paymentBanks = { qr: '', card: '', onlineBanking: '' }; // 每种非现金方式各自选银行
+let splitAmounts = { cash: 0, qr: 0, card: 0, onlineBanking: 0 }; // 每种方式承担的金额
+let splitTouched = {};       // 用户手动改过金额的项
+let splitTouchedAny = false; // 是否手动调整过（否则按总额自动平均）
+let splitPaymentEnabled = false; // 派生：选中方式 >= 2
+let splitCashAmount = 0;     // 兼容旧代码
+let splitNonCashAmount = 0;  // 兼容旧代码
+let selectedPaymentMethod = 'cash'; // 兼容旧代码：主方式
+let selectedPaymentBank = '';       // 兼容旧代码：第一个非现金方式的银行
 
 // 添加震动反馈辅助函数
 function vibrateDevice(pattern = 50) {
@@ -1945,19 +1946,79 @@ function updateSale() {
 }
 
 /* ===================== 编辑销售记录的支付方式 =====================
- * 收银时偶尔会点错支付方式（客人说付现金、实际扫了 QR 等）。
- * 销售历史每行操作列提供「Edit Payment」，可改支付方式 / 银行 /
- * 分批付款两边的金额。只更新支付相关字段，商品、金额与统计都不动。
+ * 销售历史每行「Edit Payment」：支持任意组合的支付方式 / 银行 / 金额。
+ * 兼容旧数据：paymentSplits 只有 Cash + 一个非现金方式也能正常载入。
+ * 只更新支付相关字段，商品、金额与统计都不动。
  */
-let editPayState = null;    // { method, nonCashMethod, bank, cash, nonCash, total }
+let editPayState = null; // { methods, amounts, banks, touched, total }
 let editPaySaleId = null;
 let editPaySaving = false;
 
-// 分批付款是否可用：现金开着 + 至少一种非现金方式配了银行
-function isSplitPaymentAvailable(settings) {
-    const s = settings || getStorePaymentSettings();
-    return isPaymentMethodAvailable('cash', s) &&
-        getNonCashMethods().some(m => isPaymentMethodAvailable(m, s));
+function getEditAutoMethod(exclude) {
+    const state = editPayState;
+    if (!state) return '';
+    const candidates = state.methods.filter(m => m !== exclude);
+    if (!candidates.length) return '';
+    const untouched = candidates.filter(m => !state.touched[m]);
+    return untouched.length ? untouched[untouched.length - 1] : candidates[candidates.length - 1];
+}
+
+function distributeEditAmountsEvenly() {
+    const state = editPayState;
+    if (!state) return;
+    const total = roundMoney2(state.total);
+    const n = state.methods.length;
+    if (!n) return;
+    if (n === 1) {
+        state.amounts[state.methods[0]] = total;
+    } else {
+        const step = Math.floor((total / n) * 20) / 20;
+        let sum = 0;
+        state.methods.forEach((m, i) => {
+            const value = i === n - 1 ? roundMoney2(Math.max(0, total - sum)) : roundMoney2(Math.max(0, step));
+            state.amounts[m] = value;
+            sum = roundMoney2(sum + value);
+        });
+    }
+    state.touched = {};
+}
+
+function rebalanceEditAmounts(editedMethod) {
+    const state = editPayState;
+    if (!state) return;
+    const total = roundMoney2(state.total);
+    if (state.methods.length === 1) {
+        state.amounts[state.methods[0]] = total;
+        return;
+    }
+    const auto = getEditAutoMethod(editedMethod);
+    if (!auto) return;
+    state.touched[auto] = false;
+    let others = 0;
+    state.methods.forEach(m => {
+        if (m !== auto) others = roundMoney2(others + (state.amounts[m] || 0));
+    });
+    state.amounts[auto] = roundMoney2(Math.max(0, total - others));
+}
+
+function buildEditPaymentSplits(balanceLast) {
+    const state = editPayState;
+    if (!state) return [];
+    const total = roundMoney2(state.total);
+    let sum = 0;
+    return state.methods.map((m, i) => {
+        let amount = state.methods.length === 1 ? total : roundMoney2(state.amounts[m] || 0);
+        if (balanceLast && i === state.methods.length - 1 && state.methods.length > 1) {
+            amount = roundMoney2(Math.max(0, total - sum));
+        }
+        sum = roundMoney2(sum + amount);
+        return {
+            method: m,
+            label: PAYMENT_METHODS[m].label,
+            amount: amount,
+            bank: isBankPaymentMethod(m) ? (state.banks[m] || '') : ''
+        };
+    });
 }
 
 // 打开「编辑支付方式」弹窗
@@ -1968,46 +2029,49 @@ function openEditPaymentModal(saleId) {
         return;
     }
 
-    const settings = getStorePaymentSettings();
-    const savedMethod = sale.paymentMethod === 'split'
-        ? 'split'
-        : (PAYMENT_METHODS[sale.paymentMethod] ? sale.paymentMethod : 'cash');
+    const total = roundMoney2(sale.total_amount || 0);
     const splits = normalizePaymentSplits(sale.paymentSplits);
-    const cashSplit = splits.filter(s => s.method === 'cash')[0];
-    const nonCashSplit = splits.filter(s => s.method && s.method !== 'cash')[0];
-
-    // 分批时「非现金那半」用哪种方式
-    let nonCashMethod = getNonCashMethods()[0] || 'qr';
-    if (savedMethod === 'split') {
-        if (nonCashSplit && isBankPaymentMethod(nonCashSplit.method) && isPaymentMethodAvailable(nonCashSplit.method, settings)) {
-            nonCashMethod = nonCashSplit.method;
-        } else {
-            const availableNonCash = getNonCashMethods().filter(m => isPaymentMethodAvailable(m, settings));
-            nonCashMethod = availableNonCash[0] || 'qr';
-        }
-    } else if (isBankPaymentMethod(savedMethod)) {
-        nonCashMethod = savedMethod;
-    } else if (savedMethod === 'cash') {
-        const availableNonCash = getNonCashMethods().filter(m => isPaymentMethodAvailable(m, settings));
-        nonCashMethod = availableNonCash[0] || 'qr';
+    const methods = [];
+    splits.forEach(s => {
+        const m = s && PAYMENT_METHODS[s.method] ? s.method : null;
+        if (m && methods.indexOf(m) === -1) methods.push(m);
+    });
+    if (!methods.length) {
+        const fallback = PAYMENT_METHODS[sale.paymentMethod] ? sale.paymentMethod : 'cash';
+        methods.push(fallback);
     }
+    methods.sort((a, b) => PAYMENT_METHOD_ORDER.indexOf(a) - PAYMENT_METHOD_ORDER.indexOf(b));
+
+    const amounts = {};
+    const banks = {};
+    methods.forEach(m => {
+        const saved = splits.filter(s => s.method === m)[0];
+        const bank = saved && saved.bank ? saved.bank : (sale.paymentBank || '');
+        banks[m] = isBankPaymentMethod(m) ? bank : '';
+        amounts[m] = saved ? roundMoney2(saved.amount) : (methods.length === 1 ? total : 0);
+    });
 
     editPaySaleId = saleId;
     editPaySaving = false;
     currentSaleId = saleId;
-    editPayState = {
-        method: savedMethod,
-        nonCashMethod: nonCashMethod,
-        bank: sale.paymentBank || '',
-        cash: cashSplit ? roundMoney2(cashSplit.amount) : 0,
-        nonCash: nonCashSplit ? roundMoney2(nonCashSplit.amount) : 0,
-        total: roundMoney2(sale.total_amount || 0)
-    };
+    editPayState = { methods, amounts, banks, touched: {}, total };
+    if (methods.length === 1) {
+        amounts[methods[0]] = total;
+    } else {
+        // 历史拆单金额有效就原样保留；无效才重新平均
+        const savedSum = roundMoney2(methods.reduce((acc, m) => acc + (amounts[m] || 0), 0));
+        const valid = Math.abs(savedSum - total) <= 0.009 && methods.every(m => amounts[m] > 0);
+        if (valid) {
+            editPayState.touched[methods[0]] = true;
+        } else {
+            distributeEditAmountsEvenly();
+        }
+    }
 
     const billEl = document.getElementById('epayBillNumber');
     if (billEl) billEl.textContent = sale.billNumber || '-';
     const totalEl = document.getElementById('epaySaleTotal');
-    if (totalEl) totalEl.textContent = `RM${editPayState.total.toFixed(2)}`;
+    if (totalEl) totalEl.textContent = `RM${total.toFixed(2)}`;
 
     const saveBtn = document.getElementById('epaySaveBtn');
     if (saveBtn) {
@@ -2015,7 +2079,6 @@ function openEditPaymentModal(saleId) {
         saveBtn.innerHTML = '<i class="material-icons" aria-hidden="true">save</i><span>Save</span>';
     }
 
-    // 从销售详情进来时先关掉详情，避免两层弹窗叠在一起
     if (saleDetailModal && saleDetailModal.style.display === 'block') {
         hideModal(saleDetailModal);
     }
@@ -2038,146 +2101,91 @@ function closeEditPaymentModal() {
     }
 }
 
-// 渲染弹窗（支付方式按钮 / 非现金方式 / 银行列表 / 分批金额）
-function renderEditPaymentModal() {
+// 弹窗里的银行下拉
+function editBankHTML(method) {
     const state = editPayState;
-    if (!state) return;
-    const settings = getStorePaymentSettings();
-    const methodsEl = document.getElementById('epayMethods');
-    if (!methodsEl) return;
+    const banks = getStorePaymentSettings().banks[method] || [];
+    if (!banks.length) {
+        return `<div class="split-bank-row"><i class="material-icons">error_outline</i><span class="split-status is-error">No bank configured — ask admin</span></div>`;
+    }
+    const chosen = banks.indexOf(state.banks[method]) !== -1 ? state.banks[method] : banks[0];
+    state.banks[method] = chosen;
+    const logo = getBankLogo(chosen);
+    const options = banks.map(b => `<option value="${escapePosText(b)}"${b === chosen ? ' selected' : ''}>${escapePosText(b)}</option>`).join('');
+    return `<div class="split-bank-row">
+                <i class="material-icons">account_balance</i>
+                ${logo ? `<img class="split-bank-logo" src="${logo}" alt="">` : ''}
+                <select class="split-bank-select" data-epay-bank="${method}" aria-label="${escapePosText(PAYMENT_METHODS[method].label)} bank">${options}</select>
+            </div>`;
+}
 
-    const methodDefs = PAYMENT_METHOD_ORDER.map(m => ({
-        key: m,
-        label: PAYMENT_METHODS[m].label,
-        icon: PAYMENT_METHODS[m].icon,
-        available: isPaymentMethodAvailable(m, settings)
-    }));
-    methodDefs.push({
-        key: 'split',
-        label: 'Cash + QR/Card',
-        icon: 'call_split',
-        available: isSplitPaymentAvailable(settings)
+function updateEditAutoRowClasses(editedMethod) {
+    const rowsEl = document.getElementById('epaySplitRows');
+    if (!rowsEl) return;
+    const state = editPayState;
+    const auto = getEditAutoMethod(editedMethod);
+    rowsEl.querySelectorAll('.split-pay-row').forEach(row => {
+        const isAuto = row.dataset.splitRow === auto;
+        row.classList.toggle('is-auto', isAuto);
+        const label = row.querySelector('.split-row > label');
+        let tag = row.querySelector('.split-row-tag');
+        if (isAuto && !tag && label) {
+            tag = document.createElement('span');
+            tag.className = 'split-row-tag';
+            tag.textContent = 'AUTO';
+            label.insertAdjacentElement('afterend', tag);
+        } else if (!isAuto && tag) {
+            tag.remove();
+        }
+    });
+}
+
+function renderEditSplitRows() {
+    const state = editPayState;
+    const rowsEl = document.getElementById('epaySplitRows');
+    if (!state || !rowsEl) return;
+    if (state.methods.length < 2) {
+        rowsEl.innerHTML = '';
+        return;
+    }
+    state.methods.forEach(m => {
+        if (typeof state.amounts[m] !== 'number' || !isFinite(state.amounts[m])) state.amounts[m] = 0;
     });
 
-    methodsEl.innerHTML = methodDefs.map(def => {
-        // 已保存的方式即使后台后来关掉了也允许保留，其它不可用的置灰
-        const usable = def.available || state.method === def.key;
-        const classes = ['epay-method'];
-        if (state.method === def.key) classes.push('is-active');
-        return `<button type="button" class="${classes.join(' ')}" data-method="${def.key}"${usable ? '' : ' disabled'}>
-                    <i class="material-icons">${def.icon}</i><span>${def.label}</span>
-                </button>`;
-    }).join('');
-
-    // 分批时：非现金那半用 QR 还是 Credit Card
-    const isSplit = state.method === 'split';
-    const nonCashGroup = document.getElementById('epayNonCashGroup');
-    if (nonCashGroup) nonCashGroup.style.display = isSplit ? '' : 'none';
-    if (isSplit) {
-        const nonCashEl = document.getElementById('epayNonCashMethods');
-        if (nonCashEl) {
-            nonCashEl.innerHTML = getNonCashMethods().map(m => {
-                const usable = isPaymentMethodAvailable(m, settings);
-                const classes = ['epay-method'];
-                if (state.nonCashMethod === m) classes.push('is-active');
-                return `<button type="button" class="${classes.join(' ')}" data-noncash="${m}"${usable ? '' : ' disabled'}>
-                            <i class="material-icons">${PAYMENT_METHODS[m].icon}</i><span>${PAYMENT_METHODS[m].label}</span>
-                        </button>`;
-            }).join('');
-        }
-    }
-
-    renderEditPaymentBanks();
-    renderEditPaymentSplit();
-}
-
-// 渲染银行列表（logo + 名字）
-function renderEditPaymentBanks() {
-    const state = editPayState;
-    const group = document.getElementById('epayBankGroup');
-    const list = document.getElementById('epayBankList');
-    if (!state || !group || !list) return;
-
-    const method = state.method === 'split' ? state.nonCashMethod : state.method;
-    if (!isBankPaymentMethod(method)) {
-        group.style.display = 'none';
-        return;
-    }
-
-    group.style.display = '';
-    const banks = getStorePaymentSettings().banks[method] || [];
-
-    if (!banks.length) {
-        state.bank = '';
-        list.innerHTML = '<div class="epay-empty">No bank configured for this method</div>';
-        return;
-    }
-
-    if (banks.indexOf(state.bank) === -1) state.bank = banks[0];
-
-    list.innerHTML = banks.map((bank, index) => {
-        const active = bank === state.bank;
-        return `<button type="button" class="epay-bank${active ? ' is-active' : ''}" data-bank-index="${index}">
-                    ${bankCellHTML(bank)}
-                    <i class="material-icons check">check_circle</i>
-                </button>`;
+    const auto = getEditAutoMethod('');
+    rowsEl.innerHTML = state.methods.map(m => {
+        const info = PAYMENT_METHODS[m];
+        return `<div class="split-pay-row${m === auto ? ' is-auto' : ''}" data-split-row="${m}">
+                    <div class="split-row">
+                        <label><i class="material-icons">${info.icon}</i> ${escapePosText(info.label)}</label>
+                        ${m === auto ? '<span class="split-row-tag">AUTO</span>' : ''}
+                        <div class="split-input">
+                            <span>RM</span>
+                            <input type="text" data-epay-amount="${m}" inputmode="decimal" autocomplete="off"
+                                value="${roundMoney2(state.amounts[m] || 0).toFixed(2)}" aria-label="${escapePosText(info.label)} amount">
+                        </div>
+                        <button type="button" class="split-remove-btn" data-epay-remove="${m}" title="Remove ${escapePosText(info.label)}"><i class="material-icons">close</i></button>
+                    </div>
+                    ${isBankPaymentMethod(m) ? editBankHTML(m) : ''}
+                </div>`;
     }).join('');
 }
 
-// 分批金额给一个「对半」的默认值
-function resetEditSplitAmounts() {
-    const state = editPayState;
-    if (!state) return;
-    let cash = roundToNearest005(state.total / 2);
-    if (cash >= state.total) cash = roundToNearest005(state.total - 0.05);
-    if (cash < 0) cash = 0;
-    state.cash = roundMoney2(cash);
-    state.nonCash = roundMoney2(state.total - state.cash);
-}
-
-// 渲染分批金额区
-function renderEditPaymentSplit() {
-    const state = editPayState;
-    const group = document.getElementById('epaySplitGroup');
-    if (!state || !group) return;
-
-    if (state.method !== 'split') {
-        group.style.display = 'none';
-        return;
-    }
-    group.style.display = '';
-
-    // 从其它方式切过来、或历史数据两边加起来不等于总额时，重置为对半
-    if (!(state.cash > 0) || !(state.nonCash > 0) ||
-        Math.abs((state.cash + state.nonCash) - state.total) > 0.009) {
-        resetEditSplitAmounts();
-    }
-
-    const cashInput = document.getElementById('epaySplitCash');
-    const nonCashInput = document.getElementById('epaySplitNonCash');
-    if (cashInput && document.activeElement !== cashInput) cashInput.value = state.cash.toFixed(2);
-    if (nonCashInput && document.activeElement !== nonCashInput) nonCashInput.value = state.nonCash.toFixed(2);
-
-    const labelEl = document.getElementById('epaySplitNonCashLabel');
-    if (labelEl) labelEl.textContent = PAYMENT_METHODS[state.nonCashMethod] ? PAYMENT_METHODS[state.nonCashMethod].label : 'QR';
-    const iconEl = document.getElementById('epaySplitNonCashIcon');
-    if (iconEl) iconEl.textContent = PAYMENT_METHODS[state.nonCashMethod].icon;
-
-    updateEditSplitStatus();
-}
-
-// 分批金额校验提示
 function updateEditSplitStatus() {
     const state = editPayState;
     const el = document.getElementById('epaySplitStatus');
     if (!state || !el) return;
+    const splits = buildEditPaymentSplits(false);
+    const sum = roundMoney2(splits.reduce((acc, s) => acc + s.amount, 0));
 
-    const nonCashLabel = PAYMENT_METHODS[state.nonCashMethod] ? PAYMENT_METHODS[state.nonCashMethod].short : 'QR';
-    const sum = roundMoney2(state.cash + state.nonCash);
-
-    if (!(state.cash > 0) || !(state.nonCash > 0)) {
+    if (state.methods.length < 2) {
+        el.className = 'split-status is-ok';
+        el.textContent = `${paymentShort(state.methods[0])} RM${state.total.toFixed(2)}`;
+        return;
+    }
+    if (splits.some(s => !(s.amount > 0))) {
         el.className = 'split-status is-error';
-        el.textContent = 'Both parts must be more than RM0.00';
+        el.textContent = 'Every selected method needs an amount above RM0.00';
         return;
     }
     if (Math.abs(sum - state.total) > 0.009) {
@@ -2186,44 +2194,55 @@ function updateEditSplitStatus() {
         return;
     }
     el.className = 'split-status is-ok';
-    el.textContent = `Cash RM${state.cash.toFixed(2)} + ${nonCashLabel} RM${state.nonCash.toFixed(2)} = RM${sum.toFixed(2)}`;
+    el.textContent = splits.map(s => `${paymentShort(s.method)} RM${s.amount.toFixed(2)}`).join(' + ') + ` = RM${state.total.toFixed(2)}`;
 }
 
-// 选择支付方式
+// 渲染弹窗（方式按钮 / 动态金额行 / 状态）
+function renderEditPaymentModal() {
+    const state = editPayState;
+    if (!state) return;
+    const settings = getStorePaymentSettings();
+    const methodsEl = document.getElementById('epayMethods');
+    if (!methodsEl) return;
+
+    methodsEl.innerHTML = PAYMENT_METHOD_ORDER.map(m => {
+        const saved = state.methods.indexOf(m) !== -1;
+        const usable = isPaymentMethodAvailable(m, settings) || saved;
+        const classes = ['epay-method'];
+        if (saved) classes.push('is-active');
+        return `<button type="button" class="${classes.join(' ')}" data-method="${m}"${usable ? '' : ' disabled'}>
+                    <i class="material-icons">${PAYMENT_METHODS[m].icon}</i><span>${PAYMENT_METHODS[m].label}</span>
+                </button>`;
+    }).join('');
+
+    const group = document.getElementById('epaySplitGroup');
+    if (group) group.style.display = state.methods.length > 1 ? '' : 'none';
+    renderEditSplitRows();
+    updateEditSplitStatus();
+}
+
+// 点击方式按钮：加入 / 移出组合
 function selectEditPaymentMethod(method) {
     const state = editPayState;
-    if (!state || !method) return;
-    const settings = getStorePaymentSettings();
-
-    state.method = method;
-
-    if (method === 'cash') {
-        state.bank = '';
-    } else if (isBankPaymentMethod(method)) {
-        const banks = settings.banks[method] || [];
-        if (banks.indexOf(state.bank) === -1) state.bank = banks[0] || '';
-    } else if (method === 'split') {
-        if (!isPaymentMethodAvailable(state.nonCashMethod, settings)) {
-            const availableNonCash = getNonCashMethods().filter(m => isPaymentMethodAvailable(m, settings));
-            state.nonCashMethod = availableNonCash[0] || 'qr';
+    if (!state || !PAYMENT_METHODS[method]) return;
+    const index = state.methods.indexOf(method);
+    if (index !== -1) {
+        if (state.methods.length <= 1) {
+            showPosToast('Keep at least one payment method');
+            return;
         }
-        const banks = settings.banks[state.nonCashMethod] || [];
-        if (banks.indexOf(state.bank) === -1) state.bank = banks[0] || '';
+        state.methods = state.methods.filter(m => m !== method);
+    } else {
+        if (!isPaymentMethodAvailable(method, getStorePaymentSettings())) return;
+        state.methods.push(method);
+        state.methods.sort((a, b) => PAYMENT_METHOD_ORDER.indexOf(a) - PAYMENT_METHOD_ORDER.indexOf(b));
+        state.banks[method] = isBankPaymentMethod(method)
+            ? ((getStorePaymentSettings().banks[method] || [])[0] || '')
+            : '';
     }
-
-    renderEditPaymentModal();
-}
-
-// 分批时切换非现金方式（QR / Credit Card）
-function selectEditNonCashMethod(method) {
-    const state = editPayState;
-    if (!state || !isBankPaymentMethod(method)) return;
-    const settings = getStorePaymentSettings();
-    if (!isPaymentMethodAvailable(method, settings)) return;
-
-    state.nonCashMethod = method;
-    const banks = settings.banks[method] || [];
-    if (banks.indexOf(state.bank) === -1) state.bank = banks[0] || '';
+    state.amounts = {};
+    state.touched = {};
+    distributeEditAmountsEvenly();
     renderEditPaymentModal();
 }
 
@@ -2237,57 +2256,40 @@ function saveEditPayment() {
         return;
     }
 
-    const settings = getStorePaymentSettings();
-    const method = state.method;
-    let bank = '';
-    let splits = null;
-
-    if (method === 'split') {
-        if (!isPaymentMethodAvailable('cash', settings)) {
-            alert('Cash is disabled for this store, so split payment is not available.');
-            return;
-        }
-        if (!isPaymentMethodAvailable(state.nonCashMethod, settings)) {
-            alert(`No bank configured for ${PAYMENT_METHODS[state.nonCashMethod].label}. Please set it up in Admin first.`);
-            return;
-        }
-        if (!(state.cash > 0) || !(state.nonCash > 0)) {
-            alert('Both parts must be more than RM0.00.');
-            return;
-        }
-        const sum = roundMoney2(state.cash + state.nonCash);
-        if (Math.abs(sum - state.total) > 0.009) {
-            alert(`Split amounts must add up to RM${state.total.toFixed(2)}.`);
-            return;
-        }
-        bank = state.bank || '';
-        splits = [
-            { method: 'cash', label: 'Cash', amount: roundMoney2(state.cash), bank: '' },
-            {
-                method: state.nonCashMethod,
-                label: PAYMENT_METHODS[state.nonCashMethod].label,
-                amount: roundMoney2(state.nonCash),
-                bank: bank
-            }
-        ];
-    } else if (isBankPaymentMethod(method)) {
-        const banks = settings.banks[method] || [];
-        if (!banks.length) {
-            alert(`No bank configured for ${PAYMENT_METHODS[method].label}. Please set it up in Admin first.`);
-            return;
-        }
-        bank = banks.indexOf(state.bank) !== -1 ? state.bank : banks[0];
+    const splits = buildEditPaymentSplits(true);
+    if (!splits.length) {
+        alert('Please select at least one payment method.');
+        return;
+    }
+    if (splits.length > 1 && splits.some(s => !(s.amount > 0))) {
+        alert('Every selected method needs an amount above RM0.00.');
+        return;
+    }
+    const sum = roundMoney2(splits.reduce((acc, s) => acc + s.amount, 0));
+    if (Math.abs(sum - state.total) > 0.009) {
+        alert(`Split amounts must add up to RM${state.total.toFixed(2)}.`);
+        return;
     }
 
-    const label = method === 'split'
-        ? `Cash + ${PAYMENT_METHODS[state.nonCashMethod].short}`
-        : formatPaymentLabel(method);
+    const settings = getStorePaymentSettings();
+    for (const s of splits) {
+        if (!isBankPaymentMethod(s.method)) continue;
+        const banks = settings.banks[s.method] || [];
+        if (!banks.length) {
+            alert(`No bank configured for ${PAYMENT_METHODS[s.method].label}. Please set it up in Admin first.`);
+            return;
+        }
+        if (banks.indexOf(s.bank) === -1) s.bank = banks[0];
+    }
 
+    const method = splits.length > 1 ? 'split' : splits[0].method;
+    const label = splits.map(s => paymentShort(s.method)).join(' + ');
+    const bank = (splits.filter(s => isBankPaymentMethod(s.method))[0] || {}).bank || '';
     const updates = {
         paymentMethod: method,
         paymentMethodLabel: label,
         paymentBank: bank,
-        paymentSplits: splits,
+        paymentSplits: splits.length > 1 ? splits : null,
         cashReceived: null,
         changeAmount: null
     };
@@ -2309,9 +2311,8 @@ function saveEditPayment() {
 
     database.ref(`sales/${storeId}/${datePath.path}/${saleId}`).update(updates)
         .then(() => {
-            // 本地同步，表格立即更新（不必等重新拉取）
             const merged = Object.assign({}, sale, updates);
-            merged.paymentSplits = splits || null;
+            merged.paymentSplits = splits.length > 1 ? splits : null;
             salesData[saleId] = merged;
             if (cachedSalesData && cachedSalesData[saleId]) {
                 cachedSalesData[saleId] = merged;
@@ -2360,58 +2361,54 @@ function initEditPaymentModal() {
         });
     }
 
-    const nonCashEl = document.getElementById('epayNonCashMethods');
-    if (nonCashEl) {
-        nonCashEl.addEventListener('click', e => {
-            const btn = e.target.closest ? e.target.closest('.epay-method') : null;
-            if (!btn || btn.disabled || !editPayState) return;
-            selectEditNonCashMethod(btn.dataset.noncash);
+    const rowsEl = document.getElementById('epaySplitRows');
+    if (rowsEl) {
+        rowsEl.addEventListener('input', e => {
+            const input = e.target.closest ? e.target.closest('[data-epay-amount]') : null;
+            if (!input || !editPayState || editPayState.methods.length < 2) return;
+            const state = editPayState;
+            const method = input.dataset.epayAmount;
+            state.amounts[method] = roundMoney2(Math.min(Math.max(parseMoneyInput(input.value), 0), state.total));
+            state.touched[method] = true;
+            rebalanceEditAmounts(method);
+
+            rowsEl.querySelectorAll('[data-epay-amount]').forEach(el => {
+                if (el === input || document.activeElement === el) return;
+                el.value = roundMoney2(state.amounts[el.dataset.epayAmount] || 0).toFixed(2);
+            });
+            updateEditAutoRowClasses(method);
+            updateEditSplitStatus();
+        });
+
+        rowsEl.addEventListener('change', e => {
+            const select = e.target.closest ? e.target.closest('[data-epay-bank]') : null;
+            if (!select || !editPayState) return;
+            editPayState.banks[select.dataset.epayBank] = select.value;
+            const row = select.closest('.split-pay-row');
+            const logo = row ? row.querySelector('.split-bank-logo') : null;
+            const dataUrl = getBankLogo(select.value);
+            if (logo) {
+                if (dataUrl) {
+                    logo.src = dataUrl;
+                    logo.style.display = '';
+                } else {
+                    logo.style.display = 'none';
+                }
+            }
+        });
+
+        rowsEl.addEventListener('click', e => {
+            const btn = e.target.closest ? e.target.closest('[data-epay-remove]') : null;
+            if (btn) selectEditPaymentMethod(btn.dataset.epayRemove);
         });
     }
 
-    const bankList = document.getElementById('epayBankList');
-    if (bankList) {
-        bankList.addEventListener('click', e => {
-            const btn = e.target.closest ? e.target.closest('.epay-bank') : null;
-            if (!btn || !editPayState) return;
-            const method = editPayState.method === 'split' ? editPayState.nonCashMethod : editPayState.method;
-            const banks = getStorePaymentSettings().banks[method] || [];
-            const bank = banks[Number(btn.dataset.bankIndex)];
-            if (bank === undefined) return;
-            editPayState.bank = bank;
+    const equalBtn = document.getElementById('epayEqualBtn');
+    if (equalBtn) {
+        equalBtn.addEventListener('click', () => {
+            if (!editPayState) return;
+            distributeEditAmountsEvenly();
             renderEditPaymentModal();
-        });
-    }
-
-    const cashInput = document.getElementById('epaySplitCash');
-    if (cashInput) {
-        cashInput.addEventListener('input', () => {
-            if (!editPayState || editPayState.method !== 'split') return;
-            editPayState.cash = parseMoneyInput(cashInput.value);
-            editPayState.nonCash = roundMoney2(Math.max(0, editPayState.total - editPayState.cash));
-            const other = document.getElementById('epaySplitNonCash');
-            if (other) other.value = editPayState.nonCash.toFixed(2);
-            updateEditSplitStatus();
-        });
-        cashInput.addEventListener('blur', () => {
-            if (!editPayState) return;
-            cashInput.value = roundMoney2(editPayState.cash).toFixed(2);
-        });
-    }
-
-    const nonCashInput = document.getElementById('epaySplitNonCash');
-    if (nonCashInput) {
-        nonCashInput.addEventListener('input', () => {
-            if (!editPayState || editPayState.method !== 'split') return;
-            editPayState.nonCash = parseMoneyInput(nonCashInput.value);
-            editPayState.cash = roundMoney2(Math.max(0, editPayState.total - editPayState.nonCash));
-            const other = document.getElementById('epaySplitCash');
-            if (other) other.value = editPayState.cash.toFixed(2);
-            updateEditSplitStatus();
-        });
-        nonCashInput.addEventListener('blur', () => {
-            if (!editPayState) return;
-            nonCashInput.value = roundMoney2(editPayState.nonCash).toFixed(2);
         });
     }
 
@@ -2931,10 +2928,9 @@ function paymentMethodButtonHTML(method, isActive, isAvailable) {
         </button>`;
 }
 
-/* ===================== 分批付款（Cash + QR / Credit Card） =====================
- * 场景：顾客一部分付现金、剩下用 QR 或卡。
- * split 模式打开后，上方的支付方式按钮代表「非现金那一半」，
- * 现金部分单独输入金额，两边加起来必须等于购物车总额。
+/* ===================== 任意组合支付（Cash / QR / Card / Online Banking） =====================
+ * 支付方式按钮支持多选；每选中一种就生成一行金额，非现金方式再单独选银行。
+ * 最后一项自动补差额，保证所有金额加起来正好等于购物车总额。
  */
 function roundMoney2(value) {
     return Math.round((Number(value) || 0) * 100) / 100;
@@ -2951,203 +2947,353 @@ function parseMoneyInput(value) {
     return isNaN(num) ? 0 : num;
 }
 
-// 分批付款时，非现金部分用哪种方式（split 模式下 selectedPaymentMethod 就是它）
-function getSplitNonCashMethod() {
-    const settings = getStorePaymentSettings();
-    const nonCash = PAYMENT_METHOD_ORDER.filter(m => m !== 'cash' && isPaymentMethodAvailable(m, settings));
-    if (nonCash.indexOf(selectedPaymentMethod) !== -1) return selectedPaymentMethod;
-    return nonCash[0] || '';
+function paymentShort(method) {
+    return PAYMENT_METHODS[method] ? PAYMENT_METHODS[method].short : String(method || '');
 }
 
-// 这家店能不能用分批付款：必须有现金 + 至少一种配好银行的 QR/Card
+// 至少两种可用方式才能拆单
 function canUseSplitPayment() {
+    return getAvailablePaymentMethods().length >= 2;
+}
+
+// 只保留当前店铺可用的方式；至少留一个
+function normalizeSelectedPaymentMethods() {
     const settings = getStorePaymentSettings();
-    if (!isPaymentMethodAvailable('cash', settings)) return false;
-    return PAYMENT_METHOD_ORDER.some(m => m !== 'cash' && isPaymentMethodAvailable(m, settings));
+    const available = getAvailablePaymentMethods(settings);
+    const methods = selectedPaymentMethods.filter(m => available.indexOf(m) !== -1);
+    selectedPaymentMethods = methods.length ? methods : (available.length ? [available[0]] : ['cash']);
+    return settings;
 }
 
-// 默认对半，按 0.05 取整（与售价精度一致）
-function defaultSplitCash(total) {
-    return Math.min(total, roundToNearest005(total / 2));
+// 按 0.05 精度平均分配，余额落到最后一项
+function distributeSplitEvenly() {
+    const total = roundMoney2(getCartTotals().total);
+    const n = selectedPaymentMethods.length;
+    if (!n) return;
+    if (n === 1) {
+        splitAmounts[selectedPaymentMethods[0]] = total;
+    } else {
+        const step = Math.floor((total / n) * 20) / 20;
+        let sum = 0;
+        selectedPaymentMethods.forEach((m, i) => {
+            const value = i === n - 1 ? roundMoney2(Math.max(0, total - sum)) : roundMoney2(Math.max(0, step));
+            splitAmounts[m] = value;
+            sum = roundMoney2(sum + value);
+        });
+    }
+    splitTouched = {};
+    splitTouchedAny = false;
 }
 
-// 设定现金部分，非现金自动补足差额
-function setSplitAmountsByCash(cashAmount) {
-    const total = getCartTotals().total;
-    splitCashAmount = Math.min(Math.max(roundMoney2(cashAmount), 0), total);
-    splitNonCashAmount = roundMoney2(total - splitCashAmount);
-    splitLastEdited = 'cash';
+function ensureSplitAmounts() {
+    const total = roundMoney2(getCartTotals().total);
+    if (selectedPaymentMethods.length === 1) {
+        splitAmounts[selectedPaymentMethods[0]] = total;
+        splitTouched = {};
+        splitTouchedAny = false;
+        return;
+    }
+    selectedPaymentMethods.forEach(m => {
+        if (typeof splitAmounts[m] !== 'number' || !isFinite(splitAmounts[m])) splitAmounts[m] = 0;
+    });
+    if (!splitTouchedAny) distributeSplitEvenly();
 }
 
-// 设定非现金部分，现金自动补足差额
-function setSplitAmountsByNonCash(nonCashAmount) {
-    const total = getCartTotals().total;
-    splitNonCashAmount = Math.min(Math.max(roundMoney2(nonCashAmount), 0), total);
-    splitCashAmount = roundMoney2(total - splitNonCashAmount);
-    splitLastEdited = 'noncash';
+// 自动补差额的那一项：优先取未被手改的最后一项
+function getAutoSplitMethod(exclude) {
+    const candidates = selectedPaymentMethods.filter(m => m !== exclude);
+    if (!candidates.length) return '';
+    const untouched = candidates.filter(m => !splitTouched[m]);
+    return untouched.length ? untouched[untouched.length - 1] : candidates[candidates.length - 1];
 }
 
-// 当前录入是否合法（两边都 > 0 且合计等于总额）
-function isSplitAmountValid() {
-    const total = getCartTotals().total;
-    if (total <= 0) return false;
-    if (splitCashAmount <= 0 || splitNonCashAmount <= 0) return false;
-    return Math.abs(roundMoney2(splitCashAmount + splitNonCashAmount) - total) < 0.01;
+function getMethodBank(method) {
+    if (!isBankPaymentMethod(method)) return '';
+    const banks = getStorePaymentSettings().banks[method] || [];
+    const chosen = paymentBanks[method];
+    return banks.indexOf(chosen) !== -1 ? chosen : (banks[0] || '');
 }
 
-// 更新提示行
+// 重算自动项，使合计等于总额
+function rebalanceSplitAmounts(editedMethod) {
+    const total = roundMoney2(getCartTotals().total);
+    if (selectedPaymentMethods.length === 1) {
+        splitAmounts[selectedPaymentMethods[0]] = total;
+        return;
+    }
+    const auto = getAutoSplitMethod(editedMethod);
+    if (auto) {
+        splitTouched[auto] = false;
+        let others = 0;
+        selectedPaymentMethods.forEach(m => {
+            if (m !== auto) others = roundMoney2(others + (splitAmounts[m] || 0));
+        });
+        splitAmounts[auto] = roundMoney2(Math.max(0, total - others));
+    }
+}
+
+// balanceLast=true 时把最后一项调整为余额，保证保存的金额精确合计为总额
+function getCurrentPaymentSplits(balanceLast) {
+    const total = roundMoney2(getCartTotals().total);
+    const methods = selectedPaymentMethods.slice();
+    let sum = 0;
+    return methods.map((m, i) => {
+        let amount = methods.length === 1 ? total : roundMoney2(splitAmounts[m] || 0);
+        if (balanceLast && i === methods.length - 1 && methods.length > 1) {
+            amount = roundMoney2(Math.max(0, total - sum));
+        }
+        sum = roundMoney2(sum + amount);
+        return {
+            method: m,
+            label: PAYMENT_METHODS[m].label,
+            amount: amount,
+            bank: isBankPaymentMethod(m) ? getMethodBank(m) : ''
+        };
+    });
+}
+
+// 同步旧变量，避免其它历史代码读到过期状态
+function syncCompatPaymentVars() {
+    splitPaymentEnabled = selectedPaymentMethods.length > 1;
+    selectedPaymentMethod = selectedPaymentMethods[0] || 'cash';
+    const firstNonCash = selectedPaymentMethods.filter(m => isBankPaymentMethod(m))[0];
+    selectedPaymentBank = firstNonCash ? getMethodBank(firstNonCash) : '';
+    splitCashAmount = roundMoney2(splitAmounts.cash || 0);
+    splitNonCashAmount = roundMoney2(selectedPaymentMethods
+        .filter(m => isBankPaymentMethod(m))
+        .reduce((sum, m) => sum + (splitAmounts[m] || 0), 0));
+}
+
+// 获取当前选中的支付方式信息（兼容旧调用）
+function getSelectedPaymentInfo() {
+    const settings = normalizeSelectedPaymentMethods();
+    const method = selectedPaymentMethods[0] || 'cash';
+    const bank = isBankPaymentMethod(method) ? getMethodBank(method) : '';
+    return { method, bank, label: formatPaymentLabel(method), settings };
+}
+
+// 生成单个支付方式按钮（多选；active 表示已加入本次收款）
+function paymentMethodButtonHTML(method, isActive, isAvailable) {
+    const info = PAYMENT_METHODS[method];
+    const classes = ['payment-method-btn'];
+    if (isActive && isAvailable) classes.push('active');
+    if (!isAvailable) classes.push('is-unavailable');
+
+    const disableAttr = isAvailable ? '' : ' disabled aria-disabled="true"';
+    const titleAttr = isAvailable
+        ? 'Click to add / remove this payment method'
+        : 'No bank configured — ask admin to add a bank';
+
+    return `<button type="button" class="${classes.join(' ')}" data-method="${method}"${disableAttr} title="${titleAttr}">
+            <i class="material-icons">${info.icon}</i>
+            <span>${info.label}</span>
+        </button>`;
+}
+
+// 每一行的银行选择器（带已选银行 logo）
+function splitBankHTML(method) {
+    const banks = getStorePaymentSettings().banks[method] || [];
+    if (!banks.length) {
+        return `<div class="split-bank-row"><i class="material-icons">error_outline</i><span class="split-status is-error">No bank configured — ask admin</span></div>`;
+    }
+    const chosen = banks.indexOf(paymentBanks[method]) !== -1 ? paymentBanks[method] : banks[0];
+    paymentBanks[method] = chosen;
+    const logo = getBankLogo(chosen);
+    const options = banks.map(b => `<option value="${escapePosText(b)}"${b === chosen ? ' selected' : ''}>${escapePosText(b)}</option>`).join('');
+    return `<div class="split-bank-row">
+                <i class="material-icons">account_balance</i>
+                ${logo ? `<img class="split-bank-logo" src="${logo}" alt="">` : ''}
+                <select class="split-bank-select" data-split-bank="${method}" aria-label="${escapePosText(PAYMENT_METHODS[method].label)} bank">${options}</select>
+            </div>`;
+}
+
+// 更新「自动补差额」标记，不重建输入框（避免打字时失焦）
+function updateAutoRowClasses(editedMethod) {
+    const amountsEl = document.getElementById('splitAmounts');
+    if (!amountsEl) return;
+    const auto = getAutoSplitMethod(editedMethod);
+    amountsEl.querySelectorAll('.split-pay-row').forEach(row => {
+        const isAuto = row.dataset.splitRow === auto;
+        row.classList.toggle('is-auto', isAuto);
+        const label = row.querySelector('.split-row > label');
+        let tag = row.querySelector('.split-row-tag');
+        if (isAuto && !tag && label) {
+            tag = document.createElement('span');
+            tag.className = 'split-row-tag';
+            tag.textContent = 'AUTO';
+            label.insertAdjacentElement('afterend', tag);
+        } else if (!isAuto && tag) {
+            tag.remove();
+        }
+    });
+}
+
+// 校验提示
 function updateSplitStatus() {
     const el = document.getElementById('splitStatus');
     if (!el) return;
-
-    const total = getCartTotals().total;
-    const method = getSplitNonCashMethod();
-    const label = PAYMENT_METHODS[method] ? PAYMENT_METHODS[method].label : 'QR';
+    const total = roundMoney2(getCartTotals().total);
+    const splits = getCurrentPaymentSplits(false);
+    const sum = roundMoney2(splits.reduce((acc, s) => acc + s.amount, 0));
 
     if (total <= 0) {
         el.className = 'split-status';
         el.textContent = 'Add items to the cart first';
         return;
     }
-    if (splitCashAmount <= 0 || splitNonCashAmount <= 0) {
+    if (splits.some(s => !(s.amount > 0))) {
         el.className = 'split-status is-error';
-        el.textContent = `Cash and ${label} must both be more than RM0.00`;
+        el.textContent = 'Every selected method needs an amount above RM0.00';
         return;
     }
-    const diff = roundMoney2(total - splitCashAmount - splitNonCashAmount);
+    const diff = roundMoney2(total - sum);
     if (Math.abs(diff) >= 0.01) {
         el.className = 'split-status is-error';
         el.textContent = diff > 0 ? `RM${diff.toFixed(2)} still unpaid` : `Over by RM${Math.abs(diff).toFixed(2)}`;
         return;
     }
     el.className = 'split-status is-ok';
-    el.textContent = `Cash RM${splitCashAmount.toFixed(2)} + ${label} RM${splitNonCashAmount.toFixed(2)} = RM${total.toFixed(2)}`;
+    el.textContent = splits.map(s => `${paymentShort(s.method)} RM${s.amount.toFixed(2)}`).join(' + ') + ` = RM${total.toFixed(2)}`;
 }
 
-// 渲染分批付款区（显隐 + 标签 + 数值）
+// 渲染拆单区（多选时才出现）
 function renderSplitSection() {
     const section = document.getElementById('paymentSplitSection');
-    const amounts = document.getElementById('splitAmounts');
-    const toggle = document.getElementById('splitPaymentToggle');
-    if (!section || !amounts || !toggle) return;
+    const amountsEl = document.getElementById('splitAmounts');
+    if (!section || !amountsEl) return;
 
-    if (!canUseSplitPayment()) {
-        splitPaymentEnabled = false;
+    const total = roundMoney2(getCartTotals().total);
+    if (selectedPaymentMethods.length < 2 || total <= 0 || !canUseSplitPayment()) {
         section.style.display = 'none';
-        toggle.checked = false;
-        amounts.style.display = 'none';
+        amountsEl.innerHTML = '';
         return;
     }
 
     section.style.display = '';
-    toggle.checked = splitPaymentEnabled;
-    amounts.style.display = splitPaymentEnabled ? '' : 'none';
-    if (!splitPaymentEnabled) return;
-
-    // 非现金部分的名称 / 图标跟随上方选中的方式
-    const method = getSplitNonCashMethod();
-    const info = PAYMENT_METHODS[method];
-    const labelEl = document.getElementById('splitNonCashLabel');
-    const iconEl = document.getElementById('splitNonCashIcon');
-    if (labelEl) labelEl.textContent = info ? info.label : 'QR';
-    if (iconEl) iconEl.textContent = info ? info.icon : 'qr_code_2';
-
-    // 正在输入的那一栏不要覆盖，避免光标跳动
-    const cashInput = document.getElementById('splitCashInput');
-    const nonCashInput = document.getElementById('splitNonCashInput');
-    if (cashInput && document.activeElement !== cashInput) cashInput.value = splitCashAmount.toFixed(2);
-    if (nonCashInput && document.activeElement !== nonCashInput) nonCashInput.value = splitNonCashAmount.toFixed(2);
-
+    ensureSplitAmounts();
+    const auto = getAutoSplitMethod('');
+    amountsEl.innerHTML = selectedPaymentMethods.map(m => {
+        const info = PAYMENT_METHODS[m];
+        return `<div class="split-pay-row${m === auto ? ' is-auto' : ''}" data-split-row="${m}">
+                    <div class="split-row">
+                        <label><i class="material-icons">${info.icon}</i> ${escapePosText(info.label)}</label>
+                        ${m === auto ? '<span class="split-row-tag">AUTO</span>' : ''}
+                        <div class="split-input">
+                            <span>RM</span>
+                            <input type="text" data-split-amount="${m}" inputmode="decimal" autocomplete="off"
+                                value="${roundMoney2(splitAmounts[m] || 0).toFixed(2)}" aria-label="${escapePosText(info.label)} amount">
+                        </div>
+                        ${selectedPaymentMethods.length > 2 ? `<button type="button" class="split-remove-btn" data-split-remove="${m}" title="Remove ${escapePosText(info.label)}"><i class="material-icons">close</i></button>` : ''}
+                    </div>
+                    ${isBankPaymentMethod(m) ? splitBankHTML(m) : ''}
+                </div>`;
+    }).join('');
     updateSplitStatus();
 }
 
-// 购物车总额变化时：没手动改过就对半，改过就保留那一栏、另一栏补差额
+// 购物车总额变化时：未手改过就重新平均，手改过就让自动项吸收差额
 function syncSplitWithTotal() {
-    if (!splitPaymentEnabled) return;
-    const total = getCartTotals().total;
-
-    if (!splitTouched) {
-        splitCashAmount = defaultSplitCash(total);
-        splitNonCashAmount = roundMoney2(total - splitCashAmount);
-    } else if (splitLastEdited === 'cash') {
-        splitCashAmount = Math.min(splitCashAmount, total);
-        splitNonCashAmount = roundMoney2(total - splitCashAmount);
+    if (selectedPaymentMethods.length < 2) {
+        ensureSplitAmounts();
+    } else if (!splitTouchedAny) {
+        distributeSplitEvenly();
     } else {
-        splitNonCashAmount = Math.min(splitNonCashAmount, total);
-        splitCashAmount = roundMoney2(total - splitNonCashAmount);
+        rebalanceSplitAmounts('');
     }
+    syncCompatPaymentVars();
     renderSplitSection();
 }
 
 function resetSplitPayment() {
-    splitPaymentEnabled = false;
-    splitCashAmount = 0;
-    splitNonCashAmount = 0;
-    splitLastEdited = 'cash';
-    splitTouched = false;
-    const toggle = document.getElementById('splitPaymentToggle');
-    if (toggle) toggle.checked = false;
+    splitAmounts = {};
+    splitTouched = {};
+    splitTouchedAny = false;
+    distributeSplitEvenly();
+    syncCompatPaymentVars();
     renderSplitSection();
 }
 
-// 绑定分批付款的事件（只绑一次）
+// 点击支付方式按钮：加入 / 移出本次收款组合
+function togglePaymentMethod(method, forceRemove) {
+    if (!isPaymentMethodAvailable(method)) return;
+    const index = selectedPaymentMethods.indexOf(method);
+    if (forceRemove || index !== -1) {
+        if (selectedPaymentMethods.length <= 1) {
+            showPosToast('Keep at least one payment method');
+            return;
+        }
+        selectedPaymentMethods = selectedPaymentMethods.filter(m => m !== method);
+    } else {
+        selectedPaymentMethods.push(method);
+        selectedPaymentMethods.sort((a, b) => PAYMENT_METHOD_ORDER.indexOf(a) - PAYMENT_METHOD_ORDER.indexOf(b));
+    }
+    splitAmounts = {};
+    splitTouched = {};
+    splitTouchedAny = false;
+    distributeSplitEvenly();
+    syncCompatPaymentVars();
+    vibrateDevice(20);
+    renderPaymentOptions();
+}
+
+// 绑定拆单区事件（只绑一次，节点是动态生成的）
 function initSplitPayment() {
-    const toggle = document.getElementById('splitPaymentToggle');
-    const cashInput = document.getElementById('splitCashInput');
-    const nonCashInput = document.getElementById('splitNonCashInput');
+    const amountsEl = document.getElementById('splitAmounts');
+    if (amountsEl) {
+        amountsEl.addEventListener('input', e => {
+            const input = e.target.closest ? e.target.closest('[data-split-amount]') : null;
+            if (!input) return;
+            const method = input.dataset.splitAmount;
+            const total = roundMoney2(getCartTotals().total);
+            splitAmounts[method] = roundMoney2(Math.min(Math.max(parseMoneyInput(input.value), 0), total));
+            splitTouched[method] = true;
+            splitTouchedAny = true;
+            rebalanceSplitAmounts(method);
+            syncCompatPaymentVars();
 
-    if (toggle) {
-        toggle.addEventListener('change', () => {
-            if (!canUseSplitPayment()) {
-                toggle.checked = false;
-                return;
-            }
-            splitPaymentEnabled = !!toggle.checked;
+            amountsEl.querySelectorAll('[data-split-amount]').forEach(el => {
+                if (el === input || document.activeElement === el) return;
+                el.value = roundMoney2(splitAmounts[el.dataset.splitAmount] || 0).toFixed(2);
+            });
+            updateAutoRowClasses(method);
+            updateSplitStatus();
+            updatePaymentHint();
+        });
 
-            if (splitPaymentEnabled) {
-                const method = getSplitNonCashMethod();
-                if (!method) {
-                    splitPaymentEnabled = false;
-                    toggle.checked = false;
-                    return;
+        amountsEl.addEventListener('change', e => {
+            const select = e.target.closest ? e.target.closest('[data-split-bank]') : null;
+            if (!select) return;
+            paymentBanks[select.dataset.splitBank] = select.value;
+            syncCompatPaymentVars();
+            const row = select.closest('.split-pay-row');
+            const logo = row ? row.querySelector('.split-bank-logo') : null;
+            const dataUrl = getBankLogo(select.value);
+            if (logo) {
+                if (dataUrl) {
+                    logo.src = dataUrl;
+                    logo.style.display = '';
+                } else {
+                    logo.style.display = 'none';
                 }
-                selectedPaymentMethod = method;
-                selectedPaymentBank = '';
-                splitTouched = false;
-                splitCashAmount = defaultSplitCash(getCartTotals().total);
-                splitNonCashAmount = roundMoney2(getCartTotals().total - splitCashAmount);
-                splitLastEdited = 'cash';
             }
+            updatePaymentHint();
+        });
+
+        amountsEl.addEventListener('click', e => {
+            const btn = e.target.closest ? e.target.closest('[data-split-remove]') : null;
+            if (btn) togglePaymentMethod(btn.dataset.splitRemove, true);
+        });
+    }
+
+    const equalBtn = document.getElementById('splitEqualBtn');
+    if (equalBtn) {
+        equalBtn.addEventListener('click', () => {
+            if (!canUseSplitPayment()) return;
+            distributeSplitEvenly();
+            syncCompatPaymentVars();
+            renderSplitSection();
+            updatePaymentHint();
             vibrateDevice(20);
-            renderPaymentOptions();
-        });
-    }
-
-    if (cashInput) {
-        cashInput.addEventListener('input', () => {
-            splitTouched = true;
-            setSplitAmountsByCash(parseMoneyInput(cashInput.value));
-            const el = document.getElementById('splitNonCashInput');
-            if (el) el.value = splitNonCashAmount.toFixed(2);
-            updateSplitStatus();
-            updatePaymentHint();
-        });
-        cashInput.addEventListener('blur', () => {
-            cashInput.value = splitCashAmount.toFixed(2);
-        });
-    }
-
-    if (nonCashInput) {
-        nonCashInput.addEventListener('input', () => {
-            splitTouched = true;
-            setSplitAmountsByNonCash(parseMoneyInput(nonCashInput.value));
-            const el = document.getElementById('splitCashInput');
-            if (el) el.value = splitCashAmount.toFixed(2);
-            updateSplitStatus();
-            updatePaymentHint();
-        });
-        nonCashInput.addEventListener('blur', () => {
-            nonCashInput.value = splitNonCashAmount.toFixed(2);
         });
     }
 }
@@ -3155,248 +3301,69 @@ function initSplitPayment() {
 // 渲染支付方式按钮
 function renderPaymentOptions() {
     const container = document.getElementById('paymentMethodOptions');
-    const bankRow = document.getElementById('paymentBankRow');
     if (!container) return;
 
-    const settings = getStorePaymentSettings();
+    const settings = normalizeSelectedPaymentMethods();
     const enabledMethods = PAYMENT_METHOD_ORDER.filter(m => settings.enabled[m]);
-    const availableMethods = enabledMethods.filter(m => isPaymentMethodAvailable(m, settings));
+    const availableMethods = getAvailablePaymentMethods(settings);
 
     if (enabledMethods.length === 0) {
         container.innerHTML = '<div class="payment-empty">No payment method configured for this store</div>';
-        if (bankRow) bankRow.style.display = 'none';
-        renderSplitSection();
-        updatePaymentHint();
-        return;
-    }
-
-    // 一个都用不了（例如只开了 QR/Card 但两家银行都没配）：全部半透明禁用 + 提示
-    if (availableMethods.length === 0) {
-        container.innerHTML = enabledMethods.map(m => paymentMethodButtonHTML(m, false, false)).join('') +
-            '<div class="payment-empty">No bank configured for QR / Credit Card / Online Banking — ask admin to add a bank.</div>';
-        if (bankRow) bankRow.style.display = 'none';
-        selectedPaymentBank = '';
         renderSplitSection();
         updatePaymentHint(settings);
         return;
     }
 
-    // 当前选中的方式不可用时，自动回退到第一个可用方式
-    if (availableMethods.indexOf(selectedPaymentMethod) === -1) {
-        selectedPaymentMethod = availableMethods[0];
-        selectedPaymentBank = '';
+    if (availableMethods.length === 0) {
+        container.innerHTML = enabledMethods.map(m => paymentMethodButtonHTML(m, false, false)).join('') +
+            '<div class="payment-empty">No bank configured for QR / Credit Card / Online Banking — ask admin to add a bank.</div>';
+        renderSplitSection();
+        updatePaymentHint(settings);
+        return;
     }
 
-    // 分批付款开着时，选中的必须是「非现金」那一半
-    if (splitPaymentEnabled) {
-        const nonCashMethods = availableMethods.filter(m => m !== 'cash');
-        if (nonCashMethods.length === 0) {
-            splitPaymentEnabled = false;
-            splitTouched = false;
-        } else if (nonCashMethods.indexOf(selectedPaymentMethod) === -1) {
-            selectedPaymentMethod = nonCashMethods[0];
-            selectedPaymentBank = '';
-        }
-    }
+    selectedPaymentMethods.forEach(m => {
+        if (!isBankPaymentMethod(m)) return;
+        const banks = settings.banks[m] || [];
+        if (banks.indexOf(paymentBanks[m]) === -1) paymentBanks[m] = banks[0] || '';
+    });
+    ensureSplitAmounts();
+    syncCompatPaymentVars();
 
-    container.innerHTML = enabledMethods.map(m => {
-        const isAvailable = availableMethods.indexOf(m) !== -1;
-        return paymentMethodButtonHTML(m, m === selectedPaymentMethod, isAvailable);
-    }).join('');
+    container.innerHTML = enabledMethods.map(m =>
+        paymentMethodButtonHTML(m, selectedPaymentMethods.indexOf(m) !== -1, availableMethods.indexOf(m) !== -1)
+    ).join('');
 
     container.querySelectorAll('.payment-method-btn').forEach(btn => {
-        // 未配置银行的方式保持 disabled，点击不会触发任何切换
         if (btn.disabled) return;
-        btn.addEventListener('click', () => {
-            const method = btn.dataset.method;
-
-            // 分批付款时点 Cash = 退出分批，改成全额现金
-            if (method === 'cash' && splitPaymentEnabled) {
-                splitPaymentEnabled = false;
-                splitTouched = false;
-                splitCashAmount = 0;
-                splitNonCashAmount = 0;
-                if (method !== selectedPaymentMethod) {
-                    selectedPaymentMethod = method;
-                    selectedPaymentBank = '';
-                }
-                vibrateDevice(30);
-                renderPaymentOptions();
-                return;
-            }
-
-            if (method === selectedPaymentMethod) return;
-            selectedPaymentMethod = method;
-            selectedPaymentBank = '';
-            vibrateDevice(30);
-            renderPaymentOptions();
-        });
+        btn.addEventListener('click', () => togglePaymentMethod(btn.dataset.method));
     });
-
-    if (selectedPaymentMethod === 'cash') {
-        // 现金支付：不需要输入实收金额，也不显示银行栏
-        if (bankRow) bankRow.style.display = 'none';
-        closeBankMenu();
-    } else {
-        const banks = settings.banks[selectedPaymentMethod] || [];
-
-        if (banks.length === 0) {
-            // 理论不会走到（无银行的方式已被禁用），保留兜底
-            if (bankRow) bankRow.style.display = 'none';
-            selectedPaymentBank = '';
-            renderBankSelect([], '');
-        } else {
-            if (bankRow) bankRow.style.display = 'flex';
-            if (banks.indexOf(selectedPaymentBank) === -1) {
-                selectedPaymentBank = banks[0];
-            }
-            renderBankSelect(banks, selectedPaymentBank);
-        }
-    }
 
     renderSplitSection();
     updatePaymentHint(settings);
 }
 
-/* ---------- 银行下拉（自定义组件：logo + 名字） ---------- */
-function renderBankSelect(banks, selected) {
-    const wrap = document.getElementById('paymentBankSelect');
-    const btn = document.getElementById('paymentBankBtn');
-    const valueEl = document.getElementById('paymentBankValue');
-    const menu = document.getElementById('paymentBankMenu');
-    if (!wrap || !btn || !valueEl || !menu) return;
-
-    const list = (banks || []).filter(b => typeof b === 'string' && b.trim() !== '');
-
-    if (list.length === 0) {
-        btn.disabled = true;
-        wrap.classList.remove('is-open');
-        btn.setAttribute('aria-expanded', 'false');
-        valueEl.innerHTML = '<span class="bank-select-placeholder">No bank configured</span>';
-        menu.innerHTML = '';
-        return;
-    }
-
-    btn.disabled = false;
-    const current = list.indexOf(selected) !== -1 ? selected : list[0];
-    valueEl.innerHTML = bankCellHTML(current);
-
-    menu.innerHTML = list.map(bank => {
-        const isActive = bank === current;
-        return `<button type="button" class="bank-option${isActive ? ' is-active' : ''}" data-bank="${escapePosText(bank)}" role="option" aria-selected="${isActive}">
-                ${bankCellHTML(bank)}
-                <i class="material-icons">check</i>
-            </button>`;
-    }).join('');
-}
-
-function openBankMenu() {
-    const wrap = document.getElementById('paymentBankSelect');
-    const btn = document.getElementById('paymentBankBtn');
-    const menu = document.getElementById('paymentBankMenu');
-    if (!wrap || !btn || !menu || btn.disabled) return;
-
-    wrap.classList.add('is-open');
-    btn.setAttribute('aria-expanded', 'true');
-
-    // 支付面板通常在屏幕底部：上方空间更大就向上展开，并限制高度避免超出屏幕
-    menu.classList.remove('open-up');
-    menu.style.maxHeight = '';
-    const rect = btn.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom - 12;
-    const spaceAbove = rect.top - 12;
-    const openUp = spaceAbove > spaceBelow;
-    if (openUp) menu.classList.add('open-up');
-    const available = Math.max(120, (openUp ? spaceAbove : spaceBelow) - 4);
-    menu.style.maxHeight = Math.min(260, available) + 'px';
-
-    // 让当前选中项进入可视区域（只滚动菜单自身）
-    const active = menu.querySelector('.bank-option.is-active');
-    if (active) {
-        const offset = active.offsetTop - (menu.clientHeight - active.offsetHeight) / 2;
-        if (offset > 0) menu.scrollTop = offset;
-    }
-}
-
-function closeBankMenu() {
-    const wrap = document.getElementById('paymentBankSelect');
-    const btn = document.getElementById('paymentBankBtn');
-    if (wrap) wrap.classList.remove('is-open');
-    if (btn) btn.setAttribute('aria-expanded', 'false');
-}
-
-function toggleBankMenu() {
-    const wrap = document.getElementById('paymentBankSelect');
-    if (!wrap) return;
-    if (wrap.classList.contains('is-open')) {
-        closeBankMenu();
-    } else {
-        openBankMenu();
-    }
-}
-
-// 更新右上角提示文本
+// 更新右上角提示：Cash + QR + Card …
 function updatePaymentHint(settings) {
     const hint = document.getElementById('paymentHint');
     if (!hint) return;
     const s = settings || getStorePaymentSettings();
-    const info = getSelectedPaymentInfo();
-    const availableMethods = getAvailablePaymentMethods(s);
-    let text = availableMethods.length === 0 ? 'Not available' : info.label;
-
-    if (splitPaymentEnabled && availableMethods.length > 0) {
-        const method = getSplitNonCashMethod();
-        const short = PAYMENT_METHODS[method] ? PAYMENT_METHODS[method].short : 'QR';
-        text = `Cash + ${short}`;
+    const available = getAvailablePaymentMethods(s);
+    let text;
+    if (!available.length) {
+        text = 'Not available';
+    } else {
+        const names = selectedPaymentMethods
+            .filter(m => available.indexOf(m) !== -1)
+            .map(m => paymentShort(m));
+        text = names.length ? names.join(' + ') : getSelectedPaymentInfo().label;
     }
-
     hint.textContent = text;
     hint.title = text;
 }
 
 // 初始化支付区域事件
 function initPaymentSection() {
-    const bankBtn = document.getElementById('paymentBankBtn');
-    const bankMenu = document.getElementById('paymentBankMenu');
-
-    if (bankBtn) {
-        bankBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (bankBtn.disabled) return;
-            toggleBankMenu();
-        });
-    }
-
-    // 选项用事件委托（菜单内容每次渲染都会重建）
-    if (bankMenu) {
-        bankMenu.addEventListener('click', (e) => {
-            const option = e.target.closest('.bank-option');
-            if (!option) return;
-            e.preventDefault();
-            e.stopPropagation();
-            const bank = option.dataset.bank || '';
-            if (bank && bank !== selectedPaymentBank) {
-                selectedPaymentBank = bank;
-                vibrateDevice(20);
-            }
-            closeBankMenu();
-            renderBankSelect(getStorePaymentSettings().banks[selectedPaymentMethod] || [], selectedPaymentBank);
-            updatePaymentHint();
-        });
-    }
-
-    // 点击外部 / 按 Esc 关闭
-    document.addEventListener('click', (e) => {
-        const wrap = document.getElementById('paymentBankSelect');
-        if (!wrap || !wrap.classList.contains('is-open')) return;
-        if (!wrap.contains(e.target)) closeBankMenu();
-    });
-
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closeBankMenu();
-    });
-
     initSplitPayment();
     renderPaymentOptions();
 }
@@ -4138,40 +4105,49 @@ function checkout() {
         return;
     }
 
-    // 校验支付方式（只有该店铺为该方式配置了银行时才要求选择）
+    // 校验支付方式：任意组合，逐项检查金额与银行
     const paymentInfo = getSelectedPaymentInfo();
+    const availableMethods = getAvailablePaymentMethods(paymentInfo.settings);
 
-    // 一个可用方式都没有时不允许结账（例如只开了 QR/Card 但都没配银行）
-    if (getAvailablePaymentMethods(paymentInfo.settings).length === 0) {
+    if (availableMethods.length === 0) {
         alert('No available payment method for this store. Please ask admin to add a bank for QR / Credit Card / Online Banking.');
         return;
     }
 
-    const configuredBanks = (paymentInfo.settings && paymentInfo.settings.banks)
-        ? (paymentInfo.settings.banks[paymentInfo.method] || [])
-        : [];
-    if (paymentInfo.method !== 'cash' && configuredBanks.length > 0 && !paymentInfo.bank) {
-        alert(`Please select a bank for ${PAYMENT_METHODS[paymentInfo.method].label} payment`);
+    const paymentTotal = roundMoney2(getCartTotals().total);
+    const splitsForCheck = getCurrentPaymentSplits(false);
+    if (!splitsForCheck.length) {
+        alert('Please select at least one payment method.');
         return;
     }
 
-    // 分批付款：现金 + QR/Card 两边都必须有金额，且合计等于总额
-    const splitOn = splitPaymentEnabled && canUseSplitPayment();
-    if (splitOn) {
-        if (paymentInfo.method === 'cash') {
-            alert('Please choose a non-cash method (QR / Credit Card / Online Banking) for the split payment.');
+    if (splitsForCheck.length > 1) {
+        if (splitsForCheck.some(s => !(s.amount > 0))) {
+            alert('Split payment: every selected method needs an amount above RM0.00.');
             return;
         }
-        const splitTotal = getCartTotals().total;
-        if (splitCashAmount <= 0 || splitNonCashAmount <= 0) {
-            alert('Split payment: cash and ' + PAYMENT_METHODS[paymentInfo.method].label + ' amounts must both be more than RM0.00.');
-            return;
-        }
-        if (Math.abs(roundMoney2(splitCashAmount + splitNonCashAmount) - splitTotal) >= 0.01) {
-            alert('Split payment: the two amounts must add up to RM' + splitTotal.toFixed(2) + '.');
+        const sum = roundMoney2(splitsForCheck.reduce((acc, s) => acc + s.amount, 0));
+        if (Math.abs(sum - paymentTotal) >= 0.01) {
+            alert(`Split payment: the amounts must add up to RM${paymentTotal.toFixed(2)} (currently RM${sum.toFixed(2)}).`);
             return;
         }
     }
+
+    for (const s of splitsForCheck) {
+        if (!isBankPaymentMethod(s.method)) continue;
+        const banks = (paymentInfo.settings && paymentInfo.settings.banks && paymentInfo.settings.banks[s.method]) || [];
+        if (!banks.length) {
+            alert(`No bank configured for ${PAYMENT_METHODS[s.method].label}. Please ask admin to add a bank.`);
+            return;
+        }
+        if (!s.bank) {
+            alert(`Please select a bank for ${PAYMENT_METHODS[s.method].label} payment.`);
+            return;
+        }
+    }
+
+    // 保存时用最后一项吸收差额，保证拆分金额精确合计为总额
+    const splitsForSave = getCurrentPaymentSplits(true);
 
     // 现金支付不需要输入实收金额：直接按购物车总额收款，所以不记录实收/找零
     let cashReceived = null;
@@ -4249,24 +4225,10 @@ function checkout() {
             taxAmount: taxAmount,
             total_amount: total,
             isStaffPriceApplied: applyStaffPrice,
-            paymentMethod: splitOn ? 'split' : paymentInfo.method,
-            paymentMethodLabel: splitOn
-                ? `Cash + ${PAYMENT_METHODS[paymentInfo.method].short}`
-                : paymentInfo.label,
-            paymentBank: paymentInfo.bank || '',
-            paymentSplits: splitOn ? (() => {
-                // 以购物车最终总额为准拆分，保证两边加起来正好等于 total_amount
-                const cashPart = roundMoney2(splitCashAmount);
-                return [
-                    { method: 'cash', label: 'Cash', amount: cashPart, bank: '' },
-                    {
-                        method: paymentInfo.method,
-                        label: PAYMENT_METHODS[paymentInfo.method].label,
-                        amount: roundMoney2(total - cashPart),
-                        bank: paymentInfo.bank || ''
-                    }
-                ];
-            })() : null,
+            paymentMethod: splitsForSave.length > 1 ? 'split' : splitsForSave[0].method,
+            paymentMethodLabel: splitsForSave.map(s => paymentShort(s.method)).join(' + '),
+            paymentBank: (splitsForSave.filter(s => isBankPaymentMethod(s.method))[0] || {}).bank || '',
+            paymentSplits: splitsForSave.length > 1 ? splitsForSave : null,
             cashReceived: cashReceived,
             changeAmount: changeAmount,
             cashierName: cashierName, // 添加收银员姓名
