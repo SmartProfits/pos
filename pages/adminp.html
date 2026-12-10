@@ -3326,6 +3326,189 @@
         .summary-card {
             animation: pulseGlow 3s ease-in-out infinite 0.5s;
         }
+
+        /* ===== Store Order (sadmin only) ===== */
+        .sm-order-icon {
+            background: rgba(37, 99, 235, 0.12);
+            color: var(--ios-blue);
+        }
+
+        .so-modal-content {
+            max-width: 380px;
+        }
+
+        .so-subtitle {
+            font-size: 12px;
+            color: var(--ios-gray-1);
+            font-weight: 500;
+            margin-top: 4px;
+        }
+
+        .so-select-wrap {
+            padding: 4px 20px 12px;
+            text-align: left;
+        }
+
+        .so-select {
+            width: 100%;
+            padding: 12px 14px;
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--ios-label);
+            background: var(--ios-gray-6);
+            border: 1px solid var(--ios-gray-4);
+            border-radius: 12px;
+            outline: none;
+            appearance: none;
+            -webkit-appearance: none;
+        }
+
+        .so-hint {
+            font-size: 11px;
+            color: var(--ios-gray-1);
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            padding: 0 20px 6px;
+            text-align: left;
+        }
+
+        .so-list {
+            padding: 0 16px 8px;
+            max-height: 46vh;
+            overflow-y: auto;
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        .so-list::-webkit-scrollbar { display: none; }
+
+        .so-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 12px;
+            margin-bottom: 8px;
+            border-radius: 14px;
+            background: var(--ios-gray-6);
+            border: 1px solid var(--ios-gray-5);
+        }
+
+        .so-rank {
+            width: 28px;
+            height: 28px;
+            flex-shrink: 0;
+            border-radius: 9px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 13px;
+            font-weight: 800;
+            color: #fff;
+            background: linear-gradient(135deg, var(--ios-blue) 0%, var(--ios-purple) 100%);
+        }
+
+        .so-name {
+            flex: 1;
+            text-align: left;
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--ios-label);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .so-controls {
+            display: flex;
+            gap: 4px;
+        }
+
+        .so-btn {
+            width: 34px;
+            height: 34px;
+            border: none;
+            border-radius: 10px;
+            background: rgba(37, 99, 235, 0.1);
+            color: var(--ios-blue);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: background 0.18s, transform 0.18s;
+        }
+
+        .so-btn .material-icons { font-size: 20px; }
+        .so-btn:hover { background: rgba(37, 99, 235, 0.18); }
+        .so-btn:active { transform: scale(0.9); }
+        .so-btn:disabled { opacity: 0.3; cursor: default; }
+
+        .so-empty {
+            padding: 24px;
+            text-align: center;
+            color: var(--ios-gray-1);
+            font-size: 14px;
+        }
+
+        .so-footer {
+            display: flex;
+            gap: 10px;
+            padding: 12px 20px 20px;
+            border-top: 0.5px solid var(--ios-gray-4);
+        }
+
+        .so-footer button {
+            flex: 1;
+            padding: 13px;
+            border: none;
+            border-radius: 14px;
+            font-size: 15px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.18s, opacity 0.18s;
+        }
+
+        .so-footer button:active { transform: scale(0.97); }
+
+        .so-cancel {
+            background: var(--ios-gray-5);
+            color: var(--ios-label);
+        }
+
+        .so-save {
+            background: linear-gradient(135deg, var(--ios-blue) 0%, var(--ios-purple) 100%);
+            color: #fff;
+        }
+
+        /* Store Order 顶部按钮 */
+        .so-top-btn {
+            margin-left: auto;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 6px 12px;
+            border: none;
+            border-radius: 10px;
+            background: rgba(37, 99, 235, 0.1);
+            color: var(--ios-blue);
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .so-top-btn .material-icons { font-size: 16px; }
+        .so-top-btn:active { transform: scale(0.95); }
+
+        body.night-mode .so-select,
+        body.night-mode .so-row {
+            background: rgba(255, 255, 255, 0.06);
+            border-color: rgba(255, 255, 255, 0.12);
+        }
+
+        body.night-mode .so-cancel {
+            background: rgba(255, 255, 255, 0.12);
+            color: #f2f2f7;
+        }
     </style>
 </head>
 
@@ -3652,6 +3835,18 @@
                 </div>
             </div>
 
+            <!-- Store Order — 仅超级管理员可见 -->
+            <div class="slide-menu-item sadmin-only" onclick="closeSlideMenu(); openStoreOrderModal();" id="smStoreOrderRow">
+                <div class="menu-icon sm-order-icon">
+                    <i class="material-icons">reorder</i>
+                </div>
+                <div style="flex:1;">
+                    <div style="font-weight:700;">Store Order</div>
+                    <div style="font-size:11px;color:var(--ios-gray-1);font-weight:500;">Arrange stores on home screen</div>
+                </div>
+                <i class="material-icons" style="font-size:18px;color:var(--ios-blue);opacity:0.5;">chevron_right</i>
+            </div>
+
             <div class="slide-menu-separator"></div>
 
             <div class="slide-menu-item logout-item" onclick="closeSlideMenu(); logout();">
@@ -3712,6 +3907,39 @@
                 <div id="storeDetailSalesList">
                     <!-- Detailed sales list will be loaded here -->
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Store Order Modal (sadmin only) -->
+    <div id="storeOrderModal" class="modal">
+        <div class="modal-content so-modal-content">
+            <div class="modal-header">
+                <div class="modal-title">Store Order</div>
+                <button class="close-btn" onclick="closeStoreOrderModal()" aria-label="Close">
+                    <i class="material-icons" style="font-size:18px;">close</i>
+                </button>
+                <div class="so-subtitle">Arrange how stores appear on the home screen</div>
+            </div>
+
+            <div class="so-select-wrap">
+                <select id="soStoreSelect" class="so-select"></select>
+            </div>
+
+            <div class="so-hint">
+                <span>Current order</span>
+                <button class="so-top-btn" onclick="moveSelectedStoreToTop()">
+                    <i class="material-icons">vertical_align_top</i> Move to top
+                </button>
+            </div>
+
+            <div class="modal-body" style="padding: 0; text-align: left;">
+                <div id="soOrderList" class="so-list"></div>
+            </div>
+
+            <div class="so-footer">
+                <button class="so-cancel" onclick="closeStoreOrderModal()">Cancel</button>
+                <button class="so-save" onclick="saveStoreOrder()">Save Order</button>
             </div>
         </div>
     </div>
@@ -3994,7 +4222,7 @@
     <script src="../js/sw-helper.js"></script>
     <!-- Product Image Mapping - 产品图片映射配置 -->
     <script src="../js/product-image-map.js"></script>
-    <script src="../js/adminp.js"></script>
+    <script src="../js/adminp.js?v=1.2"></script>
 
     <!-- ===== INTERACTIVE MAGIC SYSTEM ===== -->
     <script>

@@ -8,6 +8,8 @@ let salesData = {};
 let dailySalesData = {};
 let selectedDate = null;
 let adminpCurrentStore = null; // 当前查看的店铺对象（用于收据显示店铺名/logo）
+let currentUserRole = null; // 当前用户角色（sadmin 才能在菜单调整店铺顺序）
+let storeOrderDraft = []; // 店铺排序弹窗的工作副本（storeId 数组）
 
 // Timer system variables
 let activeTimers = {}; // Stores timestamps: { storeId: timestamp }
@@ -279,11 +281,26 @@ async function loadUserProfile() {
         const userData = snapshot.val();
 
         if (userData) {
-            document.getElementById('adminName').textContent = userData.name || 'Admin';
-            document.getElementById('adminRole').textContent = userData.role || 'Admin';
+            // adminp.html 并没有 adminName / adminRole 元素，必须判空，否则抛错会导致角色判断被跳过
+            const nameEl = document.getElementById('adminName');
+            const roleEl = document.getElementById('adminRole');
+            if (nameEl) nameEl.textContent = userData.name || 'Admin';
+            if (roleEl) roleEl.textContent = userData.role || 'Admin';
+            currentUserRole = userData.role || null;
+            // 与 admin.html 保持一致：sadmin 时给 body 打标记，菜单里的 sadmin-only 设定项才会显示
+            if (currentUserRole === 'sadmin') {
+                document.body.classList.add('is-sadmin');
+            } else {
+                document.body.classList.remove('is-sadmin');
+            }
+        } else {
+            currentUserRole = null;
+            document.body.classList.remove('is-sadmin');
         }
     } catch (error) {
         console.error('Failed to load user profile:', error);
+        currentUserRole = null;
+        document.body.classList.remove('is-sadmin');
     }
 }
 
@@ -806,6 +823,21 @@ function updateLastSaleTime(storeId, date) {
         });
 }
 
+// ===== 店铺显示顺序（仅 sadmin 可通过菜单设定）=====
+// 依据 stores/<id>/displayOrder 数值升序排列；未设定或非法值的店铺保持 Firebase 原始顺序、排在已排序店铺之后。
+function getSortedStoreEntries() {
+    const entries = Object.entries(storesData);
+    return entries
+        .map(([id, store], index) => ({ id, store, index }))
+        .sort((a, b) => {
+            const ao = (a.store && Number.isFinite(a.store.displayOrder)) ? a.store.displayOrder : Infinity;
+            const bo = (b.store && Number.isFinite(b.store.displayOrder)) ? b.store.displayOrder : Infinity;
+            if (ao !== bo) return ao - bo;
+            return a.index - b.index; // 稳定排序：相同顺序值/未设定时保持原顺序
+        })
+        .map(({ id, store }) => [id, store]);
+}
+
 // Render store cards for specific date
 function renderStoreCardsForDate(date) {
     const storesGrid = document.getElementById('storesGrid');
@@ -821,7 +853,7 @@ function renderStoreCardsForDate(date) {
         return;
     }
 
-    Object.entries(storesData).forEach(([storeId, store]) => {
+    getSortedStoreEntries().forEach(([storeId, store]) => {
         const storeRevenue = calculateRealStoreRevenue(storeId, date);
         const storeImage = getStoreImage(storeId, store.name);
 
@@ -855,6 +887,155 @@ function renderStoreCardsForDate(date) {
 function renderStoreCards() {
     const today = getCurrentDate();
     renderStoreCardsForDate(today);
+}
+
+// ===== 店铺显示顺序设定（仅 sadmin，通过右上角菜单进入）=====
+// 页面内联的 showToast 在 IIFE 内、未挂到 window，这里直接用 #funToast 显示提示
+let soToastTimer = null;
+function soToast(msg) {
+    const t = document.getElementById('funToast');
+    if (!t) return;
+    if (soToastTimer) clearTimeout(soToastTimer);
+    t.textContent = msg;
+    t.classList.add('show');
+    soToastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+function isSadminForAdminp() {
+    // firebase-config.js 登录时会把 role 写入 localStorage，作为兜底，防止 users/<uid> 读取失败时菜单项不显示
+    const storedRole = (typeof localStorage !== 'undefined') ? localStorage.getItem('role') : null;
+    return currentUserRole === 'sadmin' ||
+        document.body.classList.contains('is-sadmin') ||
+        storedRole === 'sadmin';
+}
+
+// 尽早根据 localStorage 的 role 标记 body，让 sadmin-only 菜单项在资料加载完成前就显示
+(function applySadminClassFromStorage() {
+    try {
+        if ((typeof localStorage !== 'undefined') && localStorage.getItem('role') === 'sadmin') {
+            document.body.classList.add('is-sadmin');
+        }
+    } catch (e) {
+        /* ignore */
+    }
+})();
+
+// 打开店铺顺序弹窗：把当前顺序复制成草稿，避免取消时误写
+function openStoreOrderModal() {
+    if (!isSadminForAdminp()) {
+        soToast('⚠️ 仅超级管理员可调整店铺顺序');
+        return;
+    }
+    hapticFeedback();
+    storeOrderDraft = getSortedStoreEntries().map(([id]) => id);
+    const select = document.getElementById('soStoreSelect');
+    if (select) {
+        select.innerHTML = storeOrderDraft.map((id, i) => {
+            const name = (storesData[id] && storesData[id].name) || id;
+            return `<option value="${id}">${i + 1}. ${name}</option>`;
+        }).join('');
+    }
+    renderStoreOrderList();
+    const modal = document.getElementById('storeOrderModal');
+    if (modal) {
+        modal.style.display = 'block';
+        document.body.style.overflow = 'hidden';
+    }
+}
+
+function closeStoreOrderModal() {
+    const modal = document.getElementById('storeOrderModal');
+    if (modal) modal.style.display = 'none';
+    document.body.style.overflow = '';
+    storeOrderDraft = [];
+}
+
+// 渲染弹窗里的顺序列表（带上下移动按钮）
+function renderStoreOrderList() {
+    const list = document.getElementById('soOrderList');
+    if (!list) return;
+    if (!storeOrderDraft.length) {
+        list.innerHTML = '<div class="so-empty">No stores available</div>';
+        return;
+    }
+    list.innerHTML = storeOrderDraft.map((id, i) => {
+        const store = storesData[id] || {};
+        const name = store.name || id;
+        return `
+            <div class="so-row">
+                <div class="so-rank">${i + 1}</div>
+                <div class="so-name">${name.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>
+                <div class="so-controls">
+                    <button class="so-btn" onclick="moveStoreOrder('${id}', -1)" ${i === 0 ? 'disabled' : ''} aria-label="Move up">
+                        <i class="material-icons">keyboard_arrow_up</i>
+                    </button>
+                    <button class="so-btn" onclick="moveStoreOrder('${id}', 1)" ${i === storeOrderDraft.length - 1 ? 'disabled' : ''} aria-label="Move down">
+                        <i class="material-icons">keyboard_arrow_down</i>
+                    </button>
+                </div>
+            </div>`;
+    }).join('');
+}
+
+// 在草稿中把某店铺上移/下移一格
+function moveStoreOrder(storeId, direction) {
+    const from = storeOrderDraft.indexOf(storeId);
+    if (from === -1) return;
+    const to = from + direction;
+    if (to < 0 || to >= storeOrderDraft.length) return;
+    const [moved] = storeOrderDraft.splice(from, 1);
+    storeOrderDraft.splice(to, 0, moved);
+    hapticFeedback();
+    renderStoreOrderList();
+    // 同步下拉框选中项与被移动店铺，方便连续操作
+    const select = document.getElementById('soStoreSelect');
+    if (select) select.value = storeId;
+}
+
+// 把下拉框中选中的店铺置顶
+function moveSelectedStoreToTop() {
+    const select = document.getElementById('soStoreSelect');
+    if (!select || !select.value) return;
+    const id = select.value;
+    const from = storeOrderDraft.indexOf(id);
+    if (from <= 0) return;
+    storeOrderDraft.splice(from, 1);
+    storeOrderDraft.unshift(id);
+    hapticFeedback();
+    renderStoreOrderList();
+    select.value = id;
+}
+
+// 保存：把草稿顺序写入 stores/<id>/displayOrder
+async function saveStoreOrder() {
+    if (!isSadminForAdminp()) {
+        soToast('⚠️ 仅超级管理员可调整店铺顺序');
+        return;
+    }
+    if (!storeOrderDraft.length) return;
+    showLoading('Saving store order...');
+    try {
+        const updates = {};
+        storeOrderDraft.forEach((id, index) => {
+            updates[`stores/${id}/displayOrder`] = index;
+        });
+        await firebase.database().ref().update(updates);
+        // 同步本地缓存
+        storeOrderDraft.forEach((id, index) => {
+            if (storesData[id]) storesData[id].displayOrder = index;
+        });
+        hideLoading();
+        closeStoreOrderModal();
+        // 立即刷新当前视图
+        const d = selectedDate || getCurrentDate();
+        if (currentView === 'sales') renderStoreCardsForDate(d);
+        populateStoreSelector();
+        soToast('✅ 店铺顺序已保存');
+    } catch (error) {
+        hideLoading();
+        console.error('Failed to save store order:', error);
+        soToast('❌ 保存失败，请重试');
+    }
 }
 
 // Calculate real store revenue from Firebase data
@@ -1571,9 +1752,9 @@ function populateStoreSelector() {
     // Clear existing options
     storeSelector.innerHTML = '';
 
-    // Add individual store options
+    // Add individual store options（按 sadmin 设定的顺序）
     let firstStore = true;
-    Object.entries(storesData).forEach(([storeId, store]) => {
+    getSortedStoreEntries().forEach(([storeId, store]) => {
         const option = document.createElement('option');
         option.value = storeId;
         option.textContent = store.name || storeId;
