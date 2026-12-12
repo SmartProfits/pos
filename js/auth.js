@@ -128,7 +128,10 @@ firebase.auth().onAuthStateChanged((user) => {
 
 // Logout function
 function logout() {
-    firebase.auth().signOut()
+    // 先把当前用户在线状态置为离线，再注销
+    (typeof setCurrentUserOffline === 'function' ? setCurrentUserOffline() : Promise.resolve())
+        .catch(() => {})
+        .then(() => firebase.auth().signOut())
         .then(() => {
             window.location.href = '../index.html';
         })

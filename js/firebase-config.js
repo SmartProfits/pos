@@ -58,6 +58,21 @@ function setupOnlineStatusTracking() {
     });
 }
 
+// 登出前将当前用户在线状态手动置为离线
+// 因为 signOut() 不会触发 onDisconnect，页面跳转也不会断开连接，
+// 所以必须主动更新 user_status/<uid> 为 offline，否则账号会一直显示在线。
+function setCurrentUserOffline() {
+    const user = auth.currentUser;
+    if (!user) {
+        return Promise.resolve();
+    }
+    return database.ref('user_status/' + user.uid).update({
+        state: 'offline',
+        last_changed: firebase.database.ServerValue.TIMESTAMP,
+        last_online: firebase.database.ServerValue.TIMESTAMP
+    });
+}
+
 // 获取当前页面的完整URL路径
 function getFullPath(relativePath) {
     // 获取当前URL的基础部分（协议+主机+端口+路径）

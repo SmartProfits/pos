@@ -3333,6 +3333,120 @@
             color: var(--ios-blue);
         }
 
+        /* ===== Admin Last Online (sadmin only) ===== */
+        .sm-admin-online {
+            padding: 12px 20px;
+        }
+
+        /* 仅在 sadmin 时显示为纵向 flex；否则由 .sadmin-only 的 display:none 隐藏。
+           注意：不能用无条件 display:flex!important，否则会把 .sadmin-only 的隐藏规则压掉，
+           导致 admin 也看到 "Loading admins..." */
+        body.is-sadmin .sm-admin-online {
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: stretch !important;
+        }
+
+        .sm-admin-online-header {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--ios-gray-1);
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            margin-bottom: 8px;
+        }
+
+        .sm-admin-online-header i {
+            font-size: 14px;
+        }
+
+        .sm-admin-online-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .sm-admin-online-loading {
+            font-size: 12px;
+            color: var(--ios-gray-1);
+            font-weight: 500;
+            padding: 4px 0;
+        }
+
+        .sm-admin-online-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 12px;
+            background: var(--ios-gray-6);
+        }
+
+        .sm-admin-avatar {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, var(--ios-blue), var(--ios-purple));
+            color: #fff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            font-weight: 700;
+            flex-shrink: 0;
+        }
+
+        .sm-admin-info {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .sm-admin-name {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--ios-label);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .sm-admin-role {
+            font-size: 10px;
+            font-weight: 600;
+            color: var(--ios-gray-1);
+            background: var(--ios-gray-5);
+            padding: 1px 6px;
+            border-radius: 6px;
+        }
+
+        .sm-admin-time {
+            font-size: 11px;
+            color: var(--ios-gray-1);
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            margin-top: 2px;
+        }
+
+        .sm-admin-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+
+        .sm-admin-dot.online {
+            background: #22c55e;
+        }
+
+        .sm-admin-dot.offline {
+            background: var(--ios-gray-3);
+        }
+
         .so-modal-content {
             max-width: 380px;
         }
@@ -3569,9 +3683,9 @@
                             <div class="value" id="totalFlights">0</div>
                             <div class="label" style="font-size: 11px;">Flights</div>
                         </div>
-                        <div class="stat-card" onclick="openTop3Modal('qty')" style="cursor:pointer;">
-                            <div class="label" style="margin-bottom:4px;">Today's Top Qty</div>
-                            <div class="top3-list" id="top3QtyList">
+                        <div class="stat-card" onclick="openStoreCompareModal()" style="cursor:pointer;">
+                            <div class="label" style="margin-bottom:4px;">Ole-Ole Dalam Comparison</div>
+                            <div class="top3-list" id="storeCompareList" style="display:flex; align-items:center; justify-content:center;">
                                 <div class="top3-empty">Loading...</div>
                             </div>
                         </div>
@@ -3845,6 +3959,17 @@
                     <div style="font-size:11px;color:var(--ios-gray-1);font-weight:500;">Arrange stores on home screen</div>
                 </div>
                 <i class="material-icons" style="font-size:18px;color:var(--ios-blue);opacity:0.5;">chevron_right</i>
+            </div>
+
+            <!-- Admin Last Online — 仅超级管理员可见 -->
+            <div class="sm-admin-online sadmin-only" id="smAdminOnlineRow">
+                <div class="sm-admin-online-header">
+                    <i class="material-icons">history</i>
+                    <span>Admin Last Online</span>
+                </div>
+                <div class="sm-admin-online-list" id="smAdminOnlineList">
+                    <div class="sm-admin-online-loading">Loading admins...</div>
+                </div>
             </div>
 
             <div class="slide-menu-separator"></div>
@@ -4222,7 +4347,7 @@
     <script src="../js/sw-helper.js"></script>
     <!-- Product Image Mapping - 产品图片映射配置 -->
     <script src="../js/product-image-map.js"></script>
-    <script src="../js/adminp.js?v=1.2"></script>
+    <script src="../js/adminp.js?v=1.3"></script>
 
     <!-- ===== INTERACTIVE MAGIC SYSTEM ===== -->
     <script>
@@ -4471,6 +4596,8 @@
             document.getElementById('menuOverlay').classList.add('open');
             document.getElementById('slideMenu').classList.add('open');
             syncNightToggle();
+            // 仅 sadmin 显示管理员最后在线时间（异步加载，不阻塞菜单打开）
+            if (typeof loadAdminLastOnline === 'function') loadAdminLastOnline();
         }
         function closeSlideMenu() {
             document.getElementById('menuOverlay').classList.remove('open');

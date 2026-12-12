@@ -1,7 +1,7 @@
-const CACHE_NAME = 'pos-system-v50';
-const STATIC_CACHE = 'pos-static-v50';
-const IMAGES_CACHE = 'pos-images-v50';
-const DATA_CACHE = 'pos-data-v50';
+const CACHE_NAME = 'pos-system-v53';
+const STATIC_CACHE = 'pos-static-v53';
+const IMAGES_CACHE = 'pos-images-v53';
+const DATA_CACHE = 'pos-data-v53';
 
 // 静态资源缓存列表
 const staticUrlsToCache = [

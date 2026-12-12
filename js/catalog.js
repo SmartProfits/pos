@@ -1113,7 +1113,9 @@ function updateDateTime() {
 
 // 登出
 function logout() {
-    firebase.auth().signOut()
+    (typeof setCurrentUserOffline === 'function' ? setCurrentUserOffline() : Promise.resolve())
+        .catch(() => {})
+        .then(() => firebase.auth().signOut())
         .then(() => {
             window.location.href = '../index.html';
         })

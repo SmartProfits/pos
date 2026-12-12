@@ -3645,7 +3645,10 @@ function updateDateTime() {
 
 // 退出登录
 function logout() {
-    firebase.auth().signOut()
+    // 先把当前用户在线状态置为离线，再注销
+    setCurrentUserOffline()
+        .catch(() => {})
+        .then(() => firebase.auth().signOut())
         .then(() => {
             // 清除本地存储的用户信息
             localStorage.removeItem('user');

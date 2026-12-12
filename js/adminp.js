@@ -420,7 +420,7 @@ async function loadSalesDataForDate(date) {
         if (currentView === 'sales') {
             updateDashboardStatsForDate(date);
             renderStoreCardsForDate(date);
-            loadTopProductsStats(date);
+            loadStoreCompare(date);
             loadIceCreamSales(date);
         }
 
@@ -1046,6 +1046,125 @@ async function saveStoreOrder() {
         console.error('Failed to save store order:', error);
         soToast('❌ 保存失败，请重试');
     }
+}
+
+// ===== 管理员最后在线时间（仅 sadmin 可见，展示在菜单里）=====
+// 数据来源：users/<uid>（role=admin/sadmin）+ user_status/<uid>（last_online/state）
+let adminLastOnlineCache = null; // 缓存结果，避免每次开菜单都读库
+
+// 把时间戳格式化为本地可读时间，例如 "Dec 12, 20:15"
+function formatLastOnline(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    if (isNaN(d.getTime())) return '—';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${months[d.getMonth()]} ${d.getDate()}, ${hh}:${mm}`;
+}
+
+// 相对时间，例如 "3 分钟前" / "2 小时前" / "5 天前"
+function formatLastOnlineAgo(ts) {
+    if (!ts) return '';
+    const diff = Date.now() - ts;
+    if (diff < 0) return '刚刚';
+    const min = Math.floor(diff / 60000);
+    if (min < 1) return '刚刚';
+    if (min < 60) return `${min} 分钟前`;
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return `${hr} 小时前`;
+    const day = Math.floor(hr / 24);
+    if (day < 30) return `${day} 天前`;
+    const mo = Math.floor(day / 30);
+    return `${mo} 个月前`;
+}
+
+// 读取所有 admin/sadmin 的最后在线时间并渲染到菜单
+async function loadAdminLastOnline(forceRefresh = false) {
+    const container = document.getElementById('smAdminOnlineList');
+    if (!container) return;
+    if (!isSadminForAdminp()) {
+        const row = document.getElementById('smAdminOnlineRow');
+        if (row) row.style.display = 'none';
+        return;
+    }
+
+    // 命中缓存则不重复请求
+    if (!forceRefresh && adminLastOnlineCache) {
+        renderAdminLastOnline(adminLastOnlineCache);
+        return;
+    }
+
+    container.innerHTML = '<div class="sm-admin-online-loading">Loading admins...</div>';
+    try {
+        const usersSnap = await firebase.database().ref('users').once('value');
+        const users = usersSnap.val() || {};
+        const statusSnap = await firebase.database().ref('user_status').once('value');
+        const statuses = statusSnap.val() || {};
+
+        const admins = Object.keys(users)
+            .filter(uid => users[uid] && (users[uid].role === 'admin' || users[uid].role === 'sadmin'))
+            .map(uid => {
+                const u = users[uid];
+                const st = statuses[uid] || {};
+                return {
+                    uid,
+                    name: u.name || (u.email ? String(u.email).split('@')[0] : uid),
+                    email: u.email || '',
+                    role: u.role,
+                    state: st.state || 'offline',
+                    last_online: st.last_online || null,
+                    last_changed: st.last_changed || null
+                };
+            })
+            .sort((a, b) => {
+                const ao = a.state === 'online' ? 1 : 0;
+                const bo = b.state === 'online' ? 1 : 0;
+                if (ao !== bo) return bo - ao;
+                return (b.last_online || 0) - (a.last_online || 0);
+            });
+
+        adminLastOnlineCache = admins;
+        renderAdminLastOnline(admins);
+    } catch (error) {
+        console.error('Failed to load admin last online:', error);
+        container.innerHTML = '<div class="sm-admin-online-loading">Failed to load</div>';
+    }
+}
+
+// 渲染管理员列表
+function renderAdminLastOnline(admins) {
+    const container = document.getElementById('smAdminOnlineList');
+    if (!container) return;
+
+    if (!admins.length) {
+        container.innerHTML = '<div class="sm-admin-online-loading">No admins found</div>';
+        return;
+    }
+
+    container.innerHTML = admins.map(a => {
+        const isOnline = a.state === 'online';
+        const name = String(a.name).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const roleLabel = a.role === 'sadmin' ? 'Super Admin' : 'Admin';
+        const timeText = isOnline
+            ? 'Online now'
+            : formatLastOnline(a.last_online);
+        const agoText = isOnline ? '' : formatLastOnlineAgo(a.last_online);
+        return `
+            <div class="sm-admin-online-item">
+                <div class="sm-admin-avatar">${String(name).charAt(0).toUpperCase()}</div>
+                <div class="sm-admin-info">
+                    <div class="sm-admin-name">
+                        ${name}
+                        <span class="sm-admin-role">${roleLabel}</span>
+                    </div>
+                    <div class="sm-admin-time">
+                        <span class="sm-admin-dot ${isOnline ? 'online' : 'offline'}"></span>
+                        ${timeText}${agoText ? ` · ${agoText}` : ''}
+                    </div>
+                </div>
+            </div>`;
+    }).join('');
 }
 
 // Calculate real store revenue from Firebase data
@@ -2002,12 +2121,19 @@ function filterProducts() {
 // Logout function
 function logout() {
     if (confirm('Are you sure you want to logout?')) {
-        firebase.auth().signOut().then(() => {
-            window.location.href = '../index.html';
-        }).catch(error => {
-            console.error('Logout failed:', error);
-            alert('Logout failed, please try again');
-        });
+        // 先把当前用户在线状态置为离线，再注销
+        setCurrentUserOffline()
+            .catch(() => {})
+            .then(() => firebase.auth().signOut())
+            .then(() => {
+                localStorage.removeItem('user');
+                localStorage.removeItem('role');
+                localStorage.removeItem('store_id');
+                window.location.href = '../index.html';
+            }).catch(error => {
+                console.error('Logout failed:', error);
+                alert('Logout failed, please try again');
+            });
     }
 }
 
@@ -2394,6 +2520,309 @@ window.debugImagePerformance = function () {
     const estimatedMemory = imageCache.size * 0.1; // Rough estimate in MB
     console.log(`Estimated memory usage: ~${estimatedMemory.toFixed(2)} MB`);
 };
+
+// ====== OLE-OLE DALAM 对比卡片 (Store 3 vs Store 15) ======
+
+// 两个对比门店的 ID
+const COMPARE_STORE_A_ID = '3';    // Ole-Ole Dalam
+const COMPARE_STORE_B_ID = '15';   // Ole-Ole Dalam (New)
+
+// 缓存对比数据（供弹窗展示）
+// 结构：{ a: {items:[{name,qty}], groups:[{label,total}], total}, b: {...} }
+let _storeCompare = { date: null, a: null, b: null, error: null };
+
+// 需要「合并成整个分类总数」来对比的分类列表（可扩展）
+// label 用于展示，test 用分类名做判断（忽略大小写）
+const MERGE_CATEGORIES = [
+    { label: '🍫 Beryls',      test: c => c.includes('beryl') },
+    { label: '🍫 Chocolate',   test: c => c.includes('chocolate') },
+    { label: '☕ Kopi Tenom',  test: c => c.includes('kopi tenom') || c.includes('kopi-tenom') },
+    { label: '🍵 Sabah Tea',   test: c => c.includes('sabah tea') || c.includes('sabah-tea') || c.includes('sabahtea') },
+    { label: '🍱 Oriental',    test: c => c.includes('oriental') }
+];
+
+// 判断一个分类名是否属于冰淇淋（含 "ice cream" 或 "icecream"）
+function isIceCreamCategory(category) {
+    if (!category) return false;
+    const c = String(category).toLowerCase().replace(/\s+/g, '');
+    return c.includes('icecream');
+}
+
+// 判断某个分类名命中哪个「合并分类」（返回索引，未命中返回 -1）
+function _matchMergeCategory(category) {
+    if (!category) return -1;
+    const c = String(category).toLowerCase();
+    for (let i = 0; i < MERGE_CATEGORIES.length; i++) {
+        if (MERGE_CATEGORIES[i].test(c)) return i;
+    }
+    return -1;
+}
+
+// 从产品表筛出：
+//   - excludedIds：冰淇淋（分类含 icecream 或 ID 以 ICE 开头）+ kek lapis —— 完全不参与对比
+//   - mergeIds：[{label, ids:Set}] 每个「合并分类」对应的产品 ID 集合
+function _buildProductIdSets(storeProducts) {
+    const mergeIds = MERGE_CATEGORIES.map(g => ({ label: g.label, ids: new Set() }));
+    const excludedIds = new Set();
+    Object.entries(storeProducts || {}).forEach(([productId, product]) => {
+        if (!product) return;
+        const pid = String(productId).toUpperCase();
+        const cat = product.category;
+
+        // 冰淇淋：分类含 icecream，或 ID 以 ICE 开头
+        if (isIceCreamCategory(cat) || /^ICE/i.test(pid)) {
+            excludedIds.add(pid);
+            return;
+        }
+        // kek lapis：整类排除
+        if (isKekLapisCategory(cat)) {
+            excludedIds.add(pid);
+            return;
+        }
+        // 命中某个「合并分类」→ 归入该分类
+        const idx = _matchMergeCategory(cat);
+        if (idx >= 0) {
+            mergeIds[idx].ids.add(pid);
+        }
+    });
+    return { mergeIds, excludedIds };
+}
+
+// 统计当天销量：返回 { items:[{name,qty}降序], groups:[{label,total,items:[{name,qty}]}], total }
+//   - excludedIds 的产品跳过
+//   - 命中「合并分类」的产品累加到对应分类总数，同时记录该分类下每个 item 的明细（供点击展开）
+//   - 其余产品按名称逐个统计
+function _aggregateForCompare(storeSales, sets) {
+    const map = {};
+    const groups = sets.mergeIds.map(g => ({ label: g.label, total: 0, itemMap: {} }));
+    let total = 0;
+    Object.values(storeSales || {}).forEach(sale => {
+        if (!sale || !sale.items) return;
+        sale.items.forEach(item => {
+            const id = item.id || item.productId || item.product_id;
+            const qty = parseInt(item.quantity || item.qty || 1);
+            const safeQty = isNaN(qty) ? 0 : qty;
+            if (id && sets.excludedIds.has(String(id).toUpperCase())) return;
+
+            total += safeQty;
+
+            if (id) {
+                const upperId = String(id).toUpperCase();
+                for (let i = 0; i < sets.mergeIds.length; i++) {
+                    if (sets.mergeIds[i].ids.has(upperId)) {
+                        groups[i].total += safeQty;
+                        const nm = (item.name || item.productName || item.product_name || upperId).trim();
+                        if (!groups[i].itemMap[nm]) groups[i].itemMap[nm] = 0;
+                        groups[i].itemMap[nm] += safeQty;
+                        return;
+                    }
+                }
+            }
+
+            const name = (item.name || item.productName || item.product_name || 'Unknown').trim();
+            if (!map[name]) map[name] = 0;
+            map[name] += safeQty;
+        });
+    });
+    const items = Object.entries(map)
+        .sort((a, b) => b[1] - a[1])
+        .map(([name, qty]) => ({ name, qty }));
+    // 把每个分组内的 itemMap 转成排序后的数组，并清理临时字段
+    groups.forEach(g => {
+        g.items = Object.entries(g.itemMap)
+            .sort((a, b) => b[1] - a[1])
+            .map(([name, qty]) => ({ name, qty }));
+        delete g.itemMap;
+    });
+    return { items, groups, total };
+}
+
+// 读取两个门店当天销量，渲染对比卡片（Beryls 合并总数 + 其它商品逐项）
+async function loadStoreCompare(date) {
+    const listEl = document.getElementById('storeCompareList');
+    if (!listEl) return;
+
+    listEl.innerHTML = '<div class="top3-empty">Loading...</div>';
+
+    try {
+        const datePath = getDatePathFromString(date);
+
+        // 并行读取两店的销售记录 + 产品表
+        const [salesA, salesB, prodsA, prodsB] = await Promise.all([
+            firebase.database().ref(`sales/${COMPARE_STORE_A_ID}/${datePath.path}`).once('value'),
+            firebase.database().ref(`sales/${COMPARE_STORE_B_ID}/${datePath.path}`).once('value'),
+            firebase.database().ref(`store_products/${COMPARE_STORE_A_ID}`).once('value'),
+            firebase.database().ref(`store_products/${COMPARE_STORE_B_ID}`).once('value')
+        ]);
+
+        const setsA = _buildProductIdSets(prodsA.val());
+        const setsB = _buildProductIdSets(prodsB.val());
+
+        const aggA = _aggregateForCompare(salesA.val(), setsA);
+        const aggB = _aggregateForCompare(salesB.val(), setsB);
+
+        _storeCompare = { date, a: aggA, b: aggB, error: null };
+
+        // 门店显示名（优先用 storesData 里的 name）
+        const nameA = (storesData[COMPARE_STORE_A_ID] && storesData[COMPARE_STORE_A_ID].name) || 'Ole-Ole Dalam';
+        const nameB = (storesData[COMPARE_STORE_B_ID] && storesData[COMPARE_STORE_B_ID].name) || 'Ole-Ole Dalam (New)';
+
+        // 卡片：左右两个门店的总销量对比（Beryls + 其它商品）
+        listEl.innerHTML = `
+            <div style="display:flex; align-items:center; justify-content:center; gap:14px; width:100%; padding:2px 4px;">
+                <div style="flex:1; display:flex; flex-direction:column; align-items:center; gap:2px; min-width:0;">
+                    <span style="font-size:11px; font-weight:600; color:var(--ios-gray-1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%;">${nameA}</span>
+                    <span style="font-size:20px; font-weight:800; color:var(--ios-label); line-height:1.1;">${aggA.total}</span>
+                </div>
+                <div style="width:1px; height:36px; background:var(--ios-gray-5);"></div>
+                <div style="flex:1; display:flex; flex-direction:column; align-items:center; gap:2px; min-width:0;">
+                    <span style="font-size:11px; font-weight:600; color:var(--ios-gray-1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%;">${nameB}</span>
+                    <span style="font-size:20px; font-weight:800; color:var(--ios-label); line-height:1.1;">${aggB.total}</span>
+                </div>
+            </div>
+        `;
+
+    } catch (err) {
+        console.error('Failed to load store compare:', err);
+        _storeCompare = { date, a: null, b: null, error: err };
+        listEl.innerHTML = '<div class="top3-empty">Failed to load</div>';
+    }
+}
+
+// 点击对比卡片 → 弹窗：Beryls 合并总数 + 其它商品逐项对比
+function openStoreCompareModal() {
+    const modal = document.getElementById('top3Modal');
+    const title = document.getElementById('top3ModalTitle');
+    const body = document.getElementById('top3ModalBody');
+    if (!modal || !title || !body) return;
+
+    title.textContent = 'Ole-Ole Dalam · Product Comparison';
+
+    const { a, b } = _storeCompare;
+    if (!a || !b) {
+        body.innerHTML = '<p style="text-align:center;color:var(--ios-gray-1);padding:30px 0;">No data</p>';
+        modal.style.display = 'flex';
+        modal.onclick = function (e) { if (e.target === modal) closeTop3Modal(); };
+        return;
+    }
+
+    const nameA = (storesData[COMPARE_STORE_A_ID] && storesData[COMPARE_STORE_A_ID].name) || 'Ole-Ole Dalam';
+    const nameB = (storesData[COMPARE_STORE_B_ID] && storesData[COMPARE_STORE_B_ID].name) || 'Ole-Ole Dalam (New)';
+
+    // 表头用简称（太长会挤占商品名空间）
+    const headA = nameA.replace(/Ole[- ]?Ole\s*/i, '').trim() || nameA;
+    const headB = nameB.replace(/Ole[- ]?Ole\s*/i, '').trim() || nameB;
+
+    // 其它商品（非 Beryls）并集，按两店总销量排序
+    const merged = {};
+    a.items.forEach(({ name, qty }) => { merged[name] = { name, aQty: qty, bQty: 0 }; });
+    b.items.forEach(({ name, qty }) => {
+        if (!merged[name]) merged[name] = { name, aQty: 0, bQty: qty };
+        else merged[name].bQty = qty;
+    });
+    const rows = Object.values(merged).sort((x, y) => (y.aQty + y.bQty) - (x.aQty + x.bQty));
+
+    // 销量数字列宽
+    const NUM_COL = '52px';
+
+    // 数字列样式：多的一方加粗 + 高亮颜色；相等则中性
+    const numStyle = (v, o) => {
+        let fw = '500', color = 'var(--ios-gray-1)';
+        if (v > o) { fw = '800'; color = 'var(--ios-green)'; }
+        else if (v === o && v !== 0) { fw = '700'; color = 'var(--ios-label)'; }
+        return `width:${NUM_COL}; flex-shrink:0; text-align:right; font-size:13px; font-weight:${fw}; color:${color}; font-variant-numeric:tabular-nums;`;
+    };
+
+    // 多个「合并分类」各占一行，点击展开该分类下的 item 明细
+    const groupRows = a.groups.map((g, i) => {
+        const totalB = (b.groups[i] && b.groups[i].total) || 0;
+        // 该分类在两店的 item 明细并集（按两店总销量排序）
+        const gMerged = {};
+        (g.items || []).forEach(({ name, qty }) => { gMerged[name] = { name, aQty: qty, bQty: 0 }; });
+        const bItems = (b.groups[i] && b.groups[i].items) || [];
+        bItems.forEach(({ name, qty }) => {
+            if (!gMerged[name]) gMerged[name] = { name, aQty: 0, bQty: qty };
+            else gMerged[name].bQty = qty;
+        });
+        const gRows = Object.values(gMerged).sort((x, y) => (y.aQty + y.bQty) - (x.aQty + x.bQty));
+
+        const detailRows = gRows.map(({ name, aQty, bQty }) => `
+            <div class="cmp-group-item" style="display:flex; align-items:center; padding:8px 12px 8px 20px; border-bottom:0.5px solid var(--ios-gray-5); position:relative;">
+                <span style="position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:2px; background:var(--ios-blue); opacity:0.25;"></span>
+                <span style="flex:1; min-width:0; font-size:12px; font-weight:500; color:var(--ios-label); line-height:1.35; word-break:break-word;">${name}</span>
+                <span style="${numStyle(aQty, bQty)}">${aQty}</span>
+                <span style="${numStyle(bQty, aQty)}">${bQty}</span>
+            </div>
+        `).join('');
+
+        return `
+            <div class="cmp-group-row" data-idx="${i}" style="display:flex; align-items:center; padding:12px 12px; border-radius:12px; background:var(--ios-secondary-background); cursor:pointer; margin-bottom:8px; border:0.5px solid var(--ios-gray-5); transition:transform 0.12s ease;">
+                <span style="flex:1; min-width:0; font-size:13px; font-weight:700; color:var(--ios-label); line-height:1.35; word-break:break-word;">
+                    <span class="cmp-group-caret" style="display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:6px; background:var(--ios-blue); color:#fff; font-size:11px; margin-right:8px; flex-shrink:0;">▸</span>${g.label}<span style="font-weight:500; color:var(--ios-gray-1); font-size:11px; margin-left:4px;">· Total</span>
+                </span>
+                <span style="${numStyle(g.total, totalB)}">${g.total}</span>
+                <span style="${numStyle(totalB, g.total)}">${totalB}</span>
+            </div>
+            <div class="cmp-group-detail" data-idx="${i}" style="display:none; margin:-4px 0 8px; background:var(--ios-gray-6); border-radius:0 0 12px 12px; overflow:hidden; border:0.5px solid var(--ios-gray-5); border-top:none;">
+                ${detailRows || '<div style="padding:10px 14px; font-size:12px; color:var(--ios-gray-1);">(No items)</div>'}
+            </div>
+        `;
+    }).join('');
+
+    const otherRows = rows.map(({ name, aQty, bQty }) => `
+        <div style="display:flex; align-items:center; padding:11px 4px; border-bottom:0.5px solid var(--ios-gray-5);">
+            <span style="flex:1; min-width:0; font-size:13px; font-weight:600; color:var(--ios-label); line-height:1.35; word-break:break-word;">${name}</span>
+            <span style="${numStyle(aQty, bQty)}">${aQty}</span>
+            <span style="${numStyle(bQty, aQty)}">${bQty}</span>
+        </div>
+    `).join('');
+
+    // 顶部：两店总销量对比大数字块
+    const aWin = a.total > b.total, bWin = b.total > a.total;
+    const summaryBlock = `
+        <div style="display:flex; align-items:stretch; gap:10px; margin-bottom:16px;">
+            <div style="flex:1; border-radius:14px; padding:14px 10px; text-align:center; background:${aWin ? 'var(--ios-secondary-background)' : 'var(--ios-gray-6)'}; border:1px solid ${aWin ? 'var(--ios-blue)' : 'var(--ios-gray-5)'};">
+                <div style="font-size:11px; font-weight:600; color:var(--ios-gray-1); margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${headA}</div>
+                <div style="font-size:24px; font-weight:800; color:${aWin ? 'var(--ios-blue)' : 'var(--ios-label)'}; font-variant-numeric:tabular-nums; line-height:1.1;">${a.total}</div>
+                ${aWin ? '<div style="font-size:10px; font-weight:700; color:var(--ios-blue); margin-top:3px;">Leading</div>' : ''}
+            </div>
+            <div style="flex:1; border-radius:14px; padding:14px 10px; text-align:center; background:${bWin ? 'var(--ios-secondary-background)' : 'var(--ios-gray-6)'}; border:1px solid ${bWin ? 'var(--ios-blue)' : 'var(--ios-gray-5)'};">
+                <div style="font-size:11px; font-weight:600; color:var(--ios-gray-1); margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${headB}</div>
+                <div style="font-size:24px; font-weight:800; color:${bWin ? 'var(--ios-blue)' : 'var(--ios-label)'}; font-variant-numeric:tabular-nums; line-height:1.1;">${b.total}</div>
+                ${bWin ? '<div style="font-size:10px; font-weight:700; color:var(--ios-blue); margin-top:3px;">Leading</div>' : ''}
+            </div>
+        </div>
+    `;
+
+    body.innerHTML = `
+        ${summaryBlock}
+        <div style="display:flex; align-items:flex-end; padding:6px 4px 10px; font-size:11px; font-weight:700; color:var(--ios-gray-1); letter-spacing:0.3px;">
+            <span style="flex:1; min-width:0; font-size:12px; text-transform:uppercase;">Items</span>
+            <span style="width:${NUM_COL}; flex-shrink:0; text-align:right; line-height:1.2; word-break:break-word;">${headA}</span>
+            <span style="width:${NUM_COL}; flex-shrink:0; text-align:right; line-height:1.2; word-break:break-word;">${headB}</span>
+        </div>
+        ${groupRows}
+        ${otherRows}
+    `;
+
+    modal.style.display = 'flex';
+    modal.onclick = function (e) {
+        if (e.target === modal) closeTop3Modal();
+    };
+
+    // 点击「分类合计」行 → 展开/收起该分类下的 item 明细
+    body.querySelectorAll('.cmp-group-row').forEach(row => {
+        row.addEventListener('click', function () {
+            const idx = row.getAttribute('data-idx');
+            const detail = body.querySelector(`.cmp-group-detail[data-idx="${idx}"]`);
+            const caret = row.querySelector('.cmp-group-caret');
+            if (!detail) return;
+            const isHidden = detail.style.display === 'none';
+            detail.style.display = isHidden ? 'block' : 'none';
+            if (caret) caret.textContent = isHidden ? '▾' : '▸';
+        });
+    });
+}
 
 // ====== OLE OLE BARU SALES CARD (Store 15) ======
 
