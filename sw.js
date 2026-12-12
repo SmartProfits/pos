@@ -40,7 +40,8 @@ const shopImagesToCache = [
   '/shop/som.png',
   '/shop/tawau.png',
   '/shop/tom.png',
-  '/shop/wisma.png'
+  '/shop/wisma.png',
+  '/shop/ole-ole-dalam-new.png'
 ];
 
 // 安装 service worker 并缓存静态资源

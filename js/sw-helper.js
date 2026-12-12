@@ -58,7 +58,8 @@ class SWImageCacheManager {
             '/shop/som.png',
             '/shop/tawau.png',
             '/shop/tom.png',
-            '/shop/wisma.png'
+            '/shop/wisma.png',
+            '/shop/ole-ole-dalam-new.png'
         ];
 
         await this.cacheProductImages(shopImages);

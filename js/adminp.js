@@ -38,6 +38,8 @@ const storeImageMap = {
     'tamoi': '../shop/tamoi.png',
     'nooodles': '../shop/nooodles.png',
     'kopikita': '../shop/kopikita.png',
+    'oleoledalamnew': '../shop/ole-ole-dalam-new.png',
+    'oleoledalambaru': '../shop/ole-ole-dalam-new.png',
     
     // Fallback options
     'store1': '../shop/dalam.png',
@@ -419,6 +421,7 @@ async function loadSalesDataForDate(date) {
             updateDashboardStatsForDate(date);
             renderStoreCardsForDate(date);
             loadTopProductsStats(date);
+            loadIceCreamSales(date);
         }
 
         hideLoading();
@@ -690,6 +693,13 @@ function getStoreImage(storeId, storeName) {
     const lowerStoreName = storeName ? storeName.toLowerCase().replace(/\s+/g, '') : '';
     if (storeImageMap[lowerStoreName]) {
         return storeImageMap[lowerStoreName];
+    }
+
+    // 规范化名称匹配：去掉所有非字母数字字符（空格/连字符/括号等），
+    // 兼容 "Ole-Ole Dalam (New)" / "Ole Ole Dalam Baru" 等写法
+    const normalizedName = storeName ? storeName.toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+    if (normalizedName && storeImageMap[normalizedName]) {
+        return storeImageMap[normalizedName];
     }
 
     // Try partial matches for common store names
@@ -2385,6 +2395,142 @@ window.debugImagePerformance = function () {
     console.log(`Estimated memory usage: ~${estimatedMemory.toFixed(2)} MB`);
 };
 
+// ====== OLE OLE BARU SALES CARD (Store 15) ======
+
+// 目标门店 ID（如需更换，改这里即可）
+const ICE_CREAM_STORE_ID = '15';
+// 冰淇淋产品 ID
+const ICE_CREAM_PRODUCT_ID = 'ICE01';
+// kek lapis 分类关键词（用于匹配 store_products 里的 category 字段，忽略大小写）
+const KEK_LAPIS_CATEGORY_KEYWORD = 'kek lapis';
+
+// 缓存最近一次读取到的数据（供 modal 展示）
+let _iceCreamSales = { date: null, iceQty: 0, iceName: null, cakeQty: 0, error: null };
+
+// 判断一个分类名是否属于 kek lapis
+function isKekLapisCategory(category) {
+    if (!category) return false;
+    const c = String(category).toLowerCase();
+    // 精确包含 "kek lapis"，或同时包含 "kek" 与 "lapis"（兼容拼写/空格差异）
+    if (c.includes('kek lapis')) return true;
+    return c.includes('kek') && c.includes('lapis');
+}
+
+// 从 store 15 读取当天销量：①ICE01 冰淇淋数量 ②kek lapis 分类总数量
+async function loadIceCreamSales(date) {
+    const listEl = document.getElementById('iceCreamList');
+    if (!listEl) return;
+
+    listEl.innerHTML = '<div class="top3-empty">Loading...</div>';
+
+    try {
+        const datePath = getDatePathFromString(date);
+
+        // 1) 读取当天销售记录
+        const salesSnap = await firebase.database()
+            .ref(`sales/${ICE_CREAM_STORE_ID}/${datePath.path}`)
+            .once('value');
+        const storeSales = salesSnap.val() || {};
+
+        // 2) 读取 store 15 的产品表，找出属于 kek lapis 分类的产品 ID 集合
+        const productsSnap = await firebase.database()
+            .ref(`store_products/${ICE_CREAM_STORE_ID}`)
+            .once('value');
+        const storeProducts = productsSnap.val() || {};
+
+        const kekLapisProductIds = new Set();
+        Object.entries(storeProducts).forEach(([productId, product]) => {
+            if (product && isKekLapisCategory(product.category)) {
+                kekLapisProductIds.add(String(productId).toUpperCase());
+            }
+        });
+
+        // 3) 遍历当天销售，统计冰淇淋数量和 kek lapis 分类数量
+        let iceQty = 0;
+        let iceName = null;
+        let cakeQty = 0;
+
+        Object.values(storeSales).forEach(sale => {
+            if (!sale || !sale.items) return;
+            sale.items.forEach(item => {
+                const id = item.id || item.productId || item.product_id;
+                const qty = parseInt(item.quantity || item.qty || 1);
+                const safeQty = isNaN(qty) ? 0 : qty;
+                if (!id) return;
+
+                const upperId = String(id).toUpperCase();
+
+                if (upperId === ICE_CREAM_PRODUCT_ID.toUpperCase()) {
+                    iceQty += safeQty;
+                    if (!iceName) {
+                        iceName = item.name || item.productName || item.product_name || ICE_CREAM_PRODUCT_ID;
+                    }
+                }
+
+                if (kekLapisProductIds.has(upperId)) {
+                    cakeQty += safeQty;
+                }
+            });
+        });
+
+        _iceCreamSales = { date, iceQty, iceName, cakeQty, error: null };
+
+        // 渲染：🍦冰淇淋数量 + 🍰kek lapis 分类总数量
+        listEl.innerHTML = `
+            <div style="display:flex; align-items:center; justify-content:center; gap:18px; width:100%; padding:2px 6px;">
+                <div style="display:flex; flex-direction:column; align-items:center; gap:1px;">
+                    <span style="font-size:30px; line-height:1;">🍦</span>
+                    <span style="font-size:18px; font-weight:800; color:var(--ios-label); line-height:1.2;">${iceQty}</span>
+                </div>
+                <div style="width:1px; height:34px; background:var(--ios-gray-5);"></div>
+                <div style="display:flex; flex-direction:column; align-items:center; gap:1px;">
+                    <span style="font-size:30px; line-height:1;">🍰</span>
+                    <span style="font-size:18px; font-weight:800; color:var(--ios-label); line-height:1.2;">${cakeQty}</span>
+                </div>
+            </div>
+        `;
+
+    } catch (err) {
+        console.error('Failed to load ice cream sales:', err);
+        _iceCreamSales = { date, iceQty: 0, iceName: null, cakeQty: 0, error: err };
+        listEl.innerHTML = '<div class="top3-empty">加载失败</div>';
+    }
+}
+
+// 点击卡片 → 弹窗显示详情
+function openIceCreamModal() {
+    const modal = document.getElementById('top3Modal');
+    const title = document.getElementById('top3ModalTitle');
+    const body = document.getElementById('top3ModalBody');
+    if (!modal || !title || !body) return;
+
+    title.textContent = 'Ole Ole Baru — 今日销量';
+
+    const { iceQty, iceName, cakeQty } = _iceCreamSales;
+
+    body.innerHTML = `
+        <div style="display:flex; align-items:center; justify-content:center; gap:32px; padding:24px 0;">
+            <div style="display:flex; flex-direction:column; align-items:center; gap:8px;">
+                <span style="font-size:56px; line-height:1;">🍦</span>
+                <div style="font-size:14px; font-weight:600; color:var(--ios-label);">${iceName || 'ICE01'}</div>
+                <div style="font-size:30px; font-weight:800; color:var(--ios-blue);">${iceQty || 0} <span style="font-size:15px; font-weight:600;">件</span></div>
+            </div>
+            <div style="width:1px; align-self:stretch; background:var(--ios-gray-5);"></div>
+            <div style="display:flex; flex-direction:column; align-items:center; gap:8px;">
+                <span style="font-size:56px; line-height:1;">🍰</span>
+                <div style="font-size:14px; font-weight:600; color:var(--ios-label);">Kek Lapis</div>
+                <div style="font-size:30px; font-weight:800; color:var(--ios-blue);">${cakeQty || 0} <span style="font-size:15px; font-weight:600;">件</span></div>
+            </div>
+        </div>
+        <div style="text-align:center; font-size:12px; color:var(--ios-gray-1);">Store 15 · 今日销量</div>
+    `;
+
+    modal.style.display = 'flex';
+    modal.onclick = function (e) {
+        if (e.target === modal) closeTop3Modal();
+    };
+}
+
 // ====== TOP 3 MODAL ======
 
 // Store the full aggregated data so modal can read it
@@ -2396,10 +2542,10 @@ const _origLoadTopProductsStats = loadTopProductsStats;
 loadTopProductsStats = async function (date) {
     const qtyEl = document.getElementById('top3QtyList');
     const revEl = document.getElementById('top3RevenueList');
-    if (!qtyEl || !revEl) return;
+    if (!qtyEl) return;
 
     qtyEl.innerHTML = '<div class="top3-empty">Loading...</div>';
-    revEl.innerHTML = '<div class="top3-empty">Loading...</div>';
+    if (revEl) revEl.innerHTML = '<div class="top3-empty">Loading...</div>';
 
     try {
         const datePath = getDatePathFromString(date);
@@ -2453,19 +2599,21 @@ loadTopProductsStats = async function (date) {
                 </div>`).join('');
 
         const topRev = _top3RevData.slice(0, 3);
-        revEl.innerHTML = topRev.length === 0
-            ? '<div class="top3-empty">暂无数据</div>'
-            : topRev.map(({ name, rev }, i) => `
-                <div class="top3-item">
-                    <span class="top3-rank ${rankClasses[i]}">${i + 1}</span>
-                    <span class="top3-name" title="${name}">${name}</span>
-                    <span class="top3-val" style="color:#34C759;">RM ${rev.toFixed(2)}</span>
-                </div>`).join('');
+        if (revEl) {
+            revEl.innerHTML = topRev.length === 0
+                ? '<div class="top3-empty">暂无数据</div>'
+                : topRev.map(({ name, rev }, i) => `
+                    <div class="top3-item">
+                        <span class="top3-rank ${rankClasses[i]}">${i + 1}</span>
+                        <span class="top3-name" title="${name}">${name}</span>
+                        <span class="top3-val" style="color:#34C759;">RM ${rev.toFixed(2)}</span>
+                    </div>`).join('');
+        }
 
     } catch (err) {
         console.error('Failed to load top products stats:', err);
         qtyEl.innerHTML = '<div class="top3-empty">加载失败</div>';
-        revEl.innerHTML = '<div class="top3-empty">加载失败</div>';
+        if (revEl) revEl.innerHTML = '<div class="top3-empty">加载失败</div>';
     }
 };
 
