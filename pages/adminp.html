@@ -69,10 +69,15 @@
             --ios-corner-radius-large: 18px;
             --ios-corner-radius-xlarge: 22px;
 
-            /* Shadows */
-            --ios-shadow-1: 0 2px 8px rgba(37, 99, 235, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
-            --ios-shadow-2: 0 8px 24px rgba(37, 99, 235, 0.12), 0 4px 8px rgba(0, 0, 0, 0.08);
-            --ios-shadow-3: 0 16px 48px rgba(37, 99, 235, 0.18), 0 8px 16px rgba(0, 0, 0, 0.1);
+            /* Shadows — 更鲜明的质感层级（含彩色投影 + 顶部内高光） */
+            --ios-shadow-1: 0 2px 10px rgba(37, 99, 235, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+            --ios-shadow-2: 0 10px 28px rgba(37, 99, 235, 0.16), 0 4px 10px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+            --ios-shadow-3: 0 20px 54px rgba(37, 99, 235, 0.22), 0 10px 20px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+
+            /* 卡片玻璃质感底（浅色） */
+            --card-glass: rgba(255, 255, 255, 0.88);
+            --card-glass-border: rgba(255, 255, 255, 0.85);
+            --card-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.75);
         }
 
         /* ===== Night Mode Overrides ===== */
@@ -104,6 +109,14 @@
             --grad-orange: linear-gradient(135deg, #F59E0B 0%, #FBBF24 100%);
             --grad-purple: linear-gradient(135deg, #A78BFA 0%, #F472B6 100%);
             --grad-teal: linear-gradient(135deg, #0891B2 0%, #2DD4BF 100%);
+
+            /* 深色模式阴影：更柔和的彩色微光 */
+            --ios-shadow-1: 0 2px 10px rgba(96, 165, 250, 0.08), 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+            --ios-shadow-2: 0 10px 28px rgba(96, 165, 250, 0.12), 0 4px 10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+            --ios-shadow-3: 0 20px 54px rgba(96, 165, 250, 0.16), 0 10px 20px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+            --card-glass: rgba(31, 41, 55, 0.72);
+            --card-glass-border: rgba(255, 255, 255, 0.12);
+            --card-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
         }
 
         /* Override hardcoded specific font and background colors in night mode */
@@ -189,6 +202,16 @@
             border-top-color: rgba(255, 255, 255, 0.1) !important;
         }
 
+        /* 深色模式：卡片光晕改为蓝色微光，避免浅色光斑突兀 */
+        body.night-mode .stat-card::after {
+            background: radial-gradient(circle, rgba(96, 165, 250, 0.12) 0%, transparent 70%) !important;
+        }
+
+        /* 深色模式：tab 选中态胶囊更亮 */
+        body.night-mode .tab-item.active {
+            background: rgba(96, 165, 250, 0.18) !important;
+        }
+
         body.night-mode .search-bar input {
             color: #F9FAFB;
         }
@@ -261,12 +284,12 @@
 
         /* Navigation Bar */
         .nav-bar {
-            background: rgba(255, 255, 255, 0.88);
+            background: rgba(255, 255, 255, 0.85);
             padding: 6px 20px 10px;
-            border-bottom: 1px solid rgba(37, 99, 235, 0.08);
-            backdrop-filter: blur(24px);
-            -webkit-backdrop-filter: blur(24px);
-            box-shadow: 0 2px 12px rgba(37, 99, 235, 0.07);
+            border-bottom: 1px solid rgba(37, 99, 235, 0.10);
+            backdrop-filter: blur(28px) saturate(1.4);
+            -webkit-backdrop-filter: blur(28px) saturate(1.4);
+            box-shadow: 0 2px 16px rgba(37, 99, 235, 0.10), inset 0 -1px 0 rgba(255, 255, 255, 0.6);
         }
 
         .nav-title {
@@ -351,15 +374,15 @@
         }
 
         .stat-card {
-            background: rgba(255, 255, 255, 0.92);
+            background: var(--card-glass);
             border-radius: 18px;
             padding: 16px 14px;
             text-align: center;
-            box-shadow: 0 4px 20px rgba(37, 99, 235, 0.10), 0 1px 4px rgba(0, 0, 0, 0.05);
-            transition: all 0.25s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-            border: 1px solid rgba(255, 255, 255, 0.8);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
+            box-shadow: var(--ios-shadow-1);
+            transition: all 0.28s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            border: 1px solid var(--card-glass-border);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
             position: relative;
             overflow: hidden;
         }
@@ -370,26 +393,43 @@
             top: 0;
             left: 0;
             right: 0;
-            height: 3px;
+            height: 4px;
             background: var(--grad-blue);
             border-radius: 18px 18px 0 0;
+            box-shadow: 0 1px 6px rgba(37, 99, 235, 0.4);
+        }
+
+        /* 卡片左上角柔和光晕，增强质感 */
+        .stat-card::after {
+            content: '';
+            position: absolute;
+            top: -30px;
+            right: -30px;
+            width: 90px;
+            height: 90px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(37, 99, 235, 0.10) 0%, transparent 70%);
+            pointer-events: none;
         }
 
         .stat-card:nth-child(2)::before {
             background: var(--grad-green);
+            box-shadow: 0 1px 6px rgba(16, 185, 129, 0.4);
         }
 
         .stat-card:nth-child(3)::before {
             background: var(--grad-purple);
+            box-shadow: 0 1px 6px rgba(139, 92, 246, 0.4);
         }
 
         .stat-card:nth-child(4)::before {
             background: var(--grad-orange);
+            box-shadow: 0 1px 6px rgba(245, 158, 11, 0.4);
         }
 
         .stat-card:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 8px 30px rgba(37, 99, 235, 0.15), 0 4px 8px rgba(0, 0, 0, 0.08);
+            transform: translateY(-3px);
+            box-shadow: var(--ios-shadow-2);
         }
 
         .stat-card:active {
@@ -531,18 +571,20 @@
         }
 
         .store-card {
-            background: rgba(255, 255, 255, 0.95);
+            background: var(--card-glass);
             border-radius: 20px;
             overflow: hidden;
-            box-shadow: 0 4px 20px rgba(37, 99, 235, 0.10), 0 1px 4px rgba(0, 0, 0, 0.05);
-            transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+            box-shadow: var(--ios-shadow-1);
+            transition: all 0.32s cubic-bezier(0.25, 0.46, 0.45, 0.94);
             cursor: pointer;
-            border: 1px solid rgba(255, 255, 255, 0.9);
+            border: 1px solid var(--card-glass-border);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
         }
 
         .store-card:hover {
-            transform: translateY(-3px);
-            box-shadow: 0 12px 32px rgba(37, 99, 235, 0.18), 0 4px 8px rgba(0, 0, 0, 0.08);
+            transform: translateY(-4px);
+            box-shadow: var(--ios-shadow-2);
         }
 
         .store-card:active {
@@ -624,23 +666,23 @@
         }
 
         .date-picker {
-            background: rgba(255, 255, 255, 0.92);
+            background: var(--card-glass);
             border-radius: 14px;
             padding: 14px 16px;
-            border: 1px solid rgba(37, 99, 235, 0.12);
+            border: 1px solid rgba(37, 99, 235, 0.14);
             display: flex;
             align-items: center;
             justify-content: space-between;
-            transition: all 0.2s;
+            transition: all 0.22s;
             flex: 1;
-            box-shadow: 0 2px 10px rgba(37, 99, 235, 0.06);
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
+            box-shadow: var(--ios-shadow-1);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
         }
 
         .date-picker:focus-within {
             border-color: var(--ios-blue);
-            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+            box-shadow: var(--ios-shadow-1), 0 0 0 3px rgba(37, 99, 235, 0.15);
         }
 
         .date-picker label {
@@ -1115,13 +1157,13 @@
             transform: translateX(-50%);
             width: 100%;
             max-width: 414px;
-            background: rgba(255, 255, 255, 0.92);
-            backdrop-filter: blur(24px);
-            -webkit-backdrop-filter: blur(24px);
-            border-top: 1px solid rgba(37, 99, 235, 0.08);
+            background: rgba(255, 255, 255, 0.90);
+            backdrop-filter: blur(28px) saturate(1.4);
+            -webkit-backdrop-filter: blur(28px) saturate(1.4);
+            border-top: 1px solid rgba(37, 99, 235, 0.10);
             display: flex;
-            padding: 8px 0 16px;
-            box-shadow: 0 -4px 20px rgba(37, 99, 235, 0.08);
+            padding: 8px 8px 16px;
+            box-shadow: 0 -6px 24px rgba(37, 99, 235, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.6);
             z-index: 100;
         }
 
@@ -1130,9 +1172,11 @@
             display: flex;
             flex-direction: column;
             align-items: center;
-            padding: 8px;
+            padding: 8px 4px;
             cursor: pointer;
-            transition: all 0.2s;
+            transition: all 0.22s;
+            border-radius: 12px;
+            position: relative;
         }
 
         .tab-item:active {
@@ -1142,7 +1186,7 @@
         .tab-item .icon {
             font-size: 24px;
             margin-bottom: 2px;
-            transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+            transition: all 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
             color: var(--ios-gray-2);
         }
 
@@ -1151,15 +1195,22 @@
             font-weight: 600;
             color: var(--ios-gray-2);
             letter-spacing: -0.1px;
+            transition: color 0.22s;
+        }
+
+        /* active 态：柔和蓝色胶囊背景 + 图标放大 */
+        .tab-item.active {
+            background: rgba(37, 99, 235, 0.10);
         }
 
         .tab-item.active .icon {
             color: var(--ios-blue);
-            transform: scale(1.15);
+            transform: scale(1.18) translateY(-1px);
         }
 
         .tab-item.active .label {
             color: var(--ios-blue);
+            font-weight: 700;
         }
 
         /* ===== Slide-up Menu Panel ===== */
@@ -3623,6 +3674,93 @@
             background: rgba(255, 255, 255, 0.12);
             color: #f2f2f7;
         }
+
+        /* ===== PREMIUM UI REFINEMENT LAYER ===== */
+        /* 收尾打磨：按压反馈 / 粒子降噪 / 长文本保护 / 无障碍 */
+        :root {
+            --ref-transition-fast: 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* 粒子背景降噪，避免干扰阅读 */
+        #particleCanvas {
+            opacity: 0.45;
+        }
+
+        body.night-mode #particleCanvas {
+            opacity: 0.28;
+        }
+
+        /* 所有可点卡片的顺滑按压反馈 */
+        .stat-card,
+        .store-card,
+        .summary-card,
+        .sales-record-item,
+        .product-item,
+        .shirt-card,
+        .detail-stat {
+            transition: transform var(--ref-transition-fast), box-shadow var(--ref-transition-fast);
+        }
+
+        .stat-card:active,
+        .store-card:active,
+        .sales-record-item:active,
+        .product-item:active {
+            transform: scale(0.97);
+        }
+
+        /* 移动端长文本防溢出（英文品名/店名） */
+        .modal-title,
+        .store-name,
+        .product-name,
+        .top3-name,
+        .so-name {
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        /* Tab 按压反馈 */
+        .tab-item {
+            transition: color 0.2s, transform 0.2s;
+        }
+
+        .tab-item:active {
+            transform: scale(0.92);
+        }
+
+        /* 关闭按钮 hover 态 */
+        .close-btn:hover {
+            background: var(--ios-gray-4);
+        }
+
+        body.night-mode .close-btn:hover {
+            background: rgba(255, 255, 255, 0.15);
+        }
+
+        /* 选中文本配色贴合品牌色 */
+        ::selection {
+            background: rgba(37, 99, 235, 0.25);
+        }
+
+        /* 键盘可访问性：清晰焦点环 */
+        button:focus-visible,
+        input:focus-visible,
+        select:focus-visible,
+        [tabindex]:focus-visible {
+            outline: 2px solid var(--ios-blue);
+            outline-offset: 2px;
+        }
+
+        /* 无障碍：尊重系统减弱动态效果设置 */
+        @media (prefers-reduced-motion: reduce) {
+
+            *,
+            *::before,
+            *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
     </style>
 </head>
 
@@ -3867,7 +4005,16 @@
 
                     <!-- Product Sales -->
                     <div class="product-sales-section">
-                        <h3>Sales Records</h3>
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                            <h3 style="margin:0;">Sales Records</h3>
+                            <button id="storeItemsNoteBtn" title="View sold items" style="
+                                width:36px; height:36px; border-radius:50%;
+                                border:none; cursor:pointer;
+                                background:transparent;
+                                display:flex; align-items:center; justify-content:center;
+                                font-size:22px; line-height:1;
+                            ">📋</button>
+                        </div>
                         <div id="salesRecordsList">
                             <!-- Sales records will be loaded here -->
                         </div>

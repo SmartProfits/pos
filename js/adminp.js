@@ -1401,6 +1401,12 @@ async function loadStoreDetailData(storeId, date) {
         adminpApplyStoreBankLogos(store);
         renderSalesRecords(salesData);
 
+        // 绑定「Sales Records」标题右侧 note 图标 → 打开该店已售 item 清单
+        const noteBtn = document.getElementById('storeItemsNoteBtn');
+        if (noteBtn) {
+            noteBtn.onclick = () => openStoreItemsModal(storeId, date);
+        }
+
         hideLoading();
 
     } catch (error) {
@@ -2137,13 +2143,7 @@ function logout() {
     }
 }
 
-// Click outside modal to close
-document.addEventListener('click', function (event) {
-    const modal = document.getElementById('storeDetailModal');
-    if (event.target === modal) {
-        closeStoreDetail();
-    }
-});
+// （点击模态框外部不再关闭，只有点打叉才关闭）
 
 // Auto refresh is disabled - users can manually refresh using the refresh button
 
@@ -2376,12 +2376,7 @@ function createImageModal() {
         </div>
     `;
 
-    // Close modal when clicking outside
-    modal.addEventListener('click', (e) => {
-        if (e.target === modal) {
-            closeImageModal();
-        }
-    });
+    // （点击模态框外部不再关闭，只有点打叉才关闭）
 
     return modal;
 }
@@ -2702,7 +2697,6 @@ function openStoreCompareModal() {
     if (!a || !b) {
         body.innerHTML = '<p style="text-align:center;color:var(--ios-gray-1);padding:30px 0;">No data</p>';
         modal.style.display = 'flex';
-        modal.onclick = function (e) { if (e.target === modal) closeTop3Modal(); };
         return;
     }
 
@@ -2806,9 +2800,6 @@ function openStoreCompareModal() {
     `;
 
     modal.style.display = 'flex';
-    modal.onclick = function (e) {
-        if (e.target === modal) closeTop3Modal();
-    };
 
     // 点击「分类合计」行 → 展开/收起该分类下的 item 明细
     body.querySelectorAll('.cmp-group-row').forEach(row => {
@@ -2822,6 +2813,76 @@ function openStoreCompareModal() {
             if (caret) caret.textContent = isHidden ? '▾' : '▸';
         });
     });
+}
+
+// ====== 单店已售商品清单（note 图标点击打开）======
+
+// 点击店铺卡片上的 note 图标 → 弹窗展示该店当天卖出的所有商品明细（按销量降序）
+async function openStoreItemsModal(storeId, date) {
+    const modal = document.getElementById('top3Modal');
+    const title = document.getElementById('top3ModalTitle');
+    const body = document.getElementById('top3ModalBody');
+    if (!modal || !title || !body) return;
+
+    const store = storesData[storeId];
+    const storeName = (store && store.name) || storeId;
+    title.textContent = 'Sold Items';
+
+    body.innerHTML = '<div class="top3-empty" style="padding:30px 0;">Loading...</div>';
+    modal.style.display = 'flex';
+
+    try {
+        const datePath = getDatePathFromString(date);
+        const snap = await firebase.database()
+            .ref(`sales/${storeId}/${datePath.path}`)
+            .once('value');
+        const storeSales = snap.val() || {};
+
+        // 按商品名聚合数量
+        const map = {};
+        let totalQty = 0;
+        Object.values(storeSales).forEach(sale => {
+            if (!sale || !sale.items) return;
+            sale.items.forEach(item => {
+                const name = (item.name || item.productName || item.product_name || 'Unknown').trim();
+                const qty = parseInt(item.quantity || item.qty || 1);
+                const safeQty = isNaN(qty) ? 0 : qty;
+                totalQty += safeQty;
+                if (!map[name]) map[name] = 0;
+                map[name] += safeQty;
+            });
+        });
+
+        const items = Object.entries(map)
+            .sort((a, b) => b[1] - a[1])
+            .map(([name, qty]) => ({ name, qty }));
+
+        const NUM_COL = '56px';
+
+        const listRows = items.map(({ name, qty }) => `
+            <div style="display:flex; align-items:center; padding:12px 4px; border-bottom:0.5px solid var(--ios-gray-5);">
+                <span style="flex:1; min-width:0; font-size:13px; font-weight:600; color:var(--ios-label); line-height:1.35; word-break:break-word;">${name}</span>
+                <span style="width:${NUM_COL}; flex-shrink:0; text-align:right; font-size:14px; font-weight:800; color:var(--ios-blue); font-variant-numeric:tabular-nums;">${qty}</span>
+            </div>
+        `).join('');
+
+        body.innerHTML = `
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:6px 4px 12px;">
+                <div style="font-size:12px; font-weight:600; color:var(--ios-gray-1);">${storeName}</div>
+                <div style="font-size:12px; font-weight:700; color:var(--ios-label);">${totalQty} items sold</div>
+            </div>
+            <div style="display:flex; align-items:flex-end; padding:6px 4px 10px; font-size:11px; font-weight:700; color:var(--ios-gray-1); letter-spacing:0.3px;">
+                <span style="flex:1; min-width:0; font-size:12px; text-transform:uppercase;">Item</span>
+                <span style="width:${NUM_COL}; flex-shrink:0; text-align:right;">Qty</span>
+            </div>
+            ${items.length === 0
+                ? '<div class="top3-empty" style="padding:30px 0;">No items sold today</div>'
+                : listRows}
+        `;
+    } catch (err) {
+        console.error('Failed to load store items:', err);
+        body.innerHTML = '<div class="top3-empty" style="padding:30px 0;">Failed to load</div>';
+    }
 }
 
 // ====== OLE OLE BARU SALES CARD (Store 15) ======
@@ -2955,9 +3016,6 @@ function openIceCreamModal() {
     `;
 
     modal.style.display = 'flex';
-    modal.onclick = function (e) {
-        if (e.target === modal) closeTop3Modal();
-    };
 }
 
 // ====== TOP 3 MODAL ======
@@ -3125,11 +3183,8 @@ function openTop3Modal(type) {
     }
 
     modal.style.display = 'flex';
-
-    modal.onclick = function (e) {
-        if (e.target === modal) closeTop3Modal();
-    };
 }
+
 // Close the Top 3 modal
 function closeTop3Modal() {
     const modal = document.getElementById('top3Modal');
@@ -3561,9 +3616,6 @@ function openFlightsModal() {
     const modal = document.getElementById('flightsModal');
     if (modal) {
         modal.style.display = 'flex';
-        modal.onclick = function (e) {
-            if (e.target === modal) closeFlightsModal();
-        };
         // 打开 modal 后重新触发滚动，确保 modal 已经可见才能正确计算 getBoundingClientRect
         requestAnimationFrame(() => {
             const flightsList = document.getElementById('flightsList');
