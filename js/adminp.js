@@ -2143,7 +2143,13 @@ function logout() {
     }
 }
 
-// （点击模态框外部不再关闭，只有点打叉才关闭）
+// Click outside modal to close
+document.addEventListener('click', function (event) {
+    const modal = document.getElementById('storeDetailModal');
+    if (event.target === modal) {
+        closeStoreDetail();
+    }
+});
 
 // Auto refresh is disabled - users can manually refresh using the refresh button
 
@@ -2376,7 +2382,12 @@ function createImageModal() {
         </div>
     `;
 
-    // （点击模态框外部不再关闭，只有点打叉才关闭）
+    // Close modal when clicking outside
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) {
+            closeImageModal();
+        }
+    });
 
     return modal;
 }
@@ -2697,6 +2708,7 @@ function openStoreCompareModal() {
     if (!a || !b) {
         body.innerHTML = '<p style="text-align:center;color:var(--ios-gray-1);padding:30px 0;">No data</p>';
         modal.style.display = 'flex';
+        modal.onclick = function (e) { if (e.target === modal) closeTop3Modal(); };
         return;
     }
 
@@ -2800,6 +2812,9 @@ function openStoreCompareModal() {
     `;
 
     modal.style.display = 'flex';
+    modal.onclick = function (e) {
+        if (e.target === modal) closeTop3Modal();
+    };
 
     // 点击「分类合计」行 → 展开/收起该分类下的 item 明细
     body.querySelectorAll('.cmp-group-row').forEach(row => {
@@ -2830,6 +2845,7 @@ async function openStoreItemsModal(storeId, date) {
 
     body.innerHTML = '<div class="top3-empty" style="padding:30px 0;">Loading...</div>';
     modal.style.display = 'flex';
+    modal.onclick = function (e) { if (e.target === modal) closeTop3Modal(); };
 
     try {
         const datePath = getDatePathFromString(date);
@@ -3016,6 +3032,9 @@ function openIceCreamModal() {
     `;
 
     modal.style.display = 'flex';
+    modal.onclick = function (e) {
+        if (e.target === modal) closeTop3Modal();
+    };
 }
 
 // ====== TOP 3 MODAL ======
@@ -3183,8 +3202,11 @@ function openTop3Modal(type) {
     }
 
     modal.style.display = 'flex';
-}
 
+    modal.onclick = function (e) {
+        if (e.target === modal) closeTop3Modal();
+    };
+}
 // Close the Top 3 modal
 function closeTop3Modal() {
     const modal = document.getElementById('top3Modal');
@@ -3616,6 +3638,9 @@ function openFlightsModal() {
     const modal = document.getElementById('flightsModal');
     if (modal) {
         modal.style.display = 'flex';
+        modal.onclick = function (e) {
+            if (e.target === modal) closeFlightsModal();
+        };
         // 打开 modal 后重新触发滚动，确保 modal 已经可见才能正确计算 getBoundingClientRect
         requestAnimationFrame(() => {
             const flightsList = document.getElementById('flightsList');

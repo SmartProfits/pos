@@ -983,7 +983,9 @@
 
         const modal = $id('cnConfirmModal');
         if (modal) {
-            // （点击模态框外部不再关闭，只有点取消/确认按钮才关闭）
+            modal.addEventListener('click', e => {
+                if (e.target === modal) closeConfirm();
+            });
         }
 
         const refreshAudit = $id('cnRefreshAuditBtn');

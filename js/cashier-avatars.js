@@ -262,7 +262,9 @@
 
         const modal = $id('caDeleteModal');
         if (modal) {
-            // （点击模态框外部不再关闭，只有点打叉/取消/确认才关闭）
+            modal.addEventListener('click', e => {
+                if (e.target === modal) closeDeleteModal();
+            });
         }
 
         const cancel = $id('caDeleteCancel');
