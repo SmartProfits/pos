@@ -2143,20 +2143,16 @@ function logout() {
     }
 }
 
-// Click outside modal to close
-document.addEventListener('click', function (event) {
-    const modal = document.getElementById('storeDetailModal');
-    if (event.target === modal) {
-        closeStoreDetail();
-    }
-});
+// （点击模态框外部不再关闭，只有点打叉才关闭）
 
 // Auto refresh is disabled - users can manually refresh using the refresh button
 
 // iOS style haptic feedback (if supported)
-function hapticFeedback() {
+function hapticFeedback(duration = 10) {
     if (navigator.vibrate) {
-        navigator.vibrate(10);
+        try {
+            navigator.vibrate(duration);
+        } catch (e) { /* ignore */ }
     }
 }
 
@@ -2194,13 +2190,37 @@ function showError(message) {
     }, 3000);
 }
 
-// Add haptic feedback to interactive elements
-document.addEventListener('DOMContentLoaded', function () {
-    // Add haptic feedback to buttons
-    document.querySelectorAll('.nav-item, .store-card, .product-item, .stat-card').forEach(element => {
-        element.addEventListener('touchstart', hapticFeedback);
-    });
-});
+// Add haptic feedback to interactive elements (global, via event delegation)
+// 覆盖所有可点击元素（含动态生成的对比卡/弹窗按钮），移动端 touchstart + 桌面 click 均生效
+(function () {
+    // 命中可交互元素即触发震动
+    function isInteractive(el) {
+        if (!el) return false;
+        if (el.tagName === 'BUTTON' || el.tagName === 'A' || el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') return true;
+        if (el.hasAttribute && el.hasAttribute('onclick')) return true;
+        if (el.classList && (el.classList.contains('tab-item') || el.classList.contains('nav-item') || el.classList.contains('close-btn'))) return true;
+        // 向上冒泡查找可点容器（卡片/行/列表项）
+        let node = el;
+        while (node && node !== document.body) {
+            if (node.classList) {
+                for (const c of ['store-card', 'product-item', 'stat-card', 'summary-card', 'sales-record-item', 'detail-stat', 'shirt-card', 'so-row', 'so-btn', 'cmp-group-row', 'cmp-item-row', 'ice-item-row', 'modal-backdrop', 'menu-overlay']) {
+                    if (node.classList.contains(c)) return true;
+                }
+            }
+            if (node.hasAttribute && node.hasAttribute('data-action')) return true;
+            node = node.parentElement;
+        }
+        return false;
+    }
+
+    function trigger(e) {
+        const el = e.target;
+        if (isInteractive(el)) hapticFeedback();
+    }
+
+    document.addEventListener('click', trigger, true);
+    document.addEventListener('touchstart', trigger, { passive: true, capture: true });
+})();
 
 // ====== 维护模式管理功能 ======
 
@@ -2382,12 +2402,7 @@ function createImageModal() {
         </div>
     `;
 
-    // Close modal when clicking outside
-    modal.addEventListener('click', (e) => {
-        if (e.target === modal) {
-            closeImageModal();
-        }
-    });
+    // （点击模态框外部不再关闭，只有点打叉才关闭）
 
     return modal;
 }
@@ -2708,7 +2723,6 @@ function openStoreCompareModal() {
     if (!a || !b) {
         body.innerHTML = '<p style="text-align:center;color:var(--ios-gray-1);padding:30px 0;">No data</p>';
         modal.style.display = 'flex';
-        modal.onclick = function (e) { if (e.target === modal) closeTop3Modal(); };
         return;
     }
 
@@ -2812,9 +2826,6 @@ function openStoreCompareModal() {
     `;
 
     modal.style.display = 'flex';
-    modal.onclick = function (e) {
-        if (e.target === modal) closeTop3Modal();
-    };
 
     // 点击「分类合计」行 → 展开/收起该分类下的 item 明细
     body.querySelectorAll('.cmp-group-row').forEach(row => {
@@ -2845,7 +2856,6 @@ async function openStoreItemsModal(storeId, date) {
 
     body.innerHTML = '<div class="top3-empty" style="padding:30px 0;">Loading...</div>';
     modal.style.display = 'flex';
-    modal.onclick = function (e) { if (e.target === modal) closeTop3Modal(); };
 
     try {
         const datePath = getDatePathFromString(date);
@@ -2905,8 +2915,6 @@ async function openStoreItemsModal(storeId, date) {
 
 // 目标门店 ID（如需更换，改这里即可）
 const ICE_CREAM_STORE_ID = '15';
-// 冰淇淋产品 ID
-const ICE_CREAM_PRODUCT_ID = 'ICE01';
 // kek lapis 分类关键词（用于匹配 store_products 里的 category 字段，忽略大小写）
 const KEK_LAPIS_CATEGORY_KEYWORD = 'kek lapis';
 
@@ -2922,7 +2930,7 @@ function isKekLapisCategory(category) {
     return c.includes('kek') && c.includes('lapis');
 }
 
-// 从 store 15 读取当天销量：①ICE01 冰淇淋数量 ②kek lapis 分类总数量
+// 从 store 15 读取当天销量：①IceCream 分类总数量 ②kek lapis 分类总数量
 async function loadIceCreamSales(date) {
     const listEl = document.getElementById('iceCreamList');
     if (!listEl) return;
@@ -2945,9 +2953,15 @@ async function loadIceCreamSales(date) {
         const storeProducts = productsSnap.val() || {};
 
         const kekLapisProductIds = new Set();
+        const iceCreamProductIds = new Set();
         Object.entries(storeProducts).forEach(([productId, product]) => {
-            if (product && isKekLapisCategory(product.category)) {
-                kekLapisProductIds.add(String(productId).toUpperCase());
+            if (!product) return;
+            const pid = String(productId).toUpperCase();
+            if (isKekLapisCategory(product.category)) {
+                kekLapisProductIds.add(pid);
+            }
+            if (isIceCreamCategory(product.category)) {
+                iceCreamProductIds.add(pid);
             }
         });
 
@@ -2966,10 +2980,10 @@ async function loadIceCreamSales(date) {
 
                 const upperId = String(id).toUpperCase();
 
-                if (upperId === ICE_CREAM_PRODUCT_ID.toUpperCase()) {
+                if (iceCreamProductIds.has(upperId)) {
                     iceQty += safeQty;
                     if (!iceName) {
-                        iceName = item.name || item.productName || item.product_name || ICE_CREAM_PRODUCT_ID;
+                        iceName = item.name || item.productName || item.product_name || 'Ice Cream';
                     }
                 }
 
@@ -3018,7 +3032,7 @@ function openIceCreamModal() {
         <div style="display:flex; align-items:center; justify-content:center; gap:32px; padding:24px 0;">
             <div style="display:flex; flex-direction:column; align-items:center; gap:8px;">
                 <span style="font-size:56px; line-height:1;">🍦</span>
-                <div style="font-size:14px; font-weight:600; color:var(--ios-label);">${iceName || 'ICE01'}</div>
+                <div style="font-size:14px; font-weight:600; color:var(--ios-label);">Soft Ice Cream</div>
                 <div style="font-size:30px; font-weight:800; color:var(--ios-blue);">${iceQty || 0} <span style="font-size:15px; font-weight:600;">件</span></div>
             </div>
             <div style="width:1px; align-self:stretch; background:var(--ios-gray-5);"></div>
@@ -3032,9 +3046,6 @@ function openIceCreamModal() {
     `;
 
     modal.style.display = 'flex';
-    modal.onclick = function (e) {
-        if (e.target === modal) closeTop3Modal();
-    };
 }
 
 // ====== TOP 3 MODAL ======
@@ -3202,11 +3213,8 @@ function openTop3Modal(type) {
     }
 
     modal.style.display = 'flex';
-
-    modal.onclick = function (e) {
-        if (e.target === modal) closeTop3Modal();
-    };
 }
+
 // Close the Top 3 modal
 function closeTop3Modal() {
     const modal = document.getElementById('top3Modal');
@@ -3638,9 +3646,6 @@ function openFlightsModal() {
     const modal = document.getElementById('flightsModal');
     if (modal) {
         modal.style.display = 'flex';
-        modal.onclick = function (e) {
-            if (e.target === modal) closeFlightsModal();
-        };
         // 打开 modal 后重新触发滚动，确保 modal 已经可见才能正确计算 getBoundingClientRect
         requestAnimationFrame(() => {
             const flightsList = document.getElementById('flightsList');

@@ -653,14 +653,7 @@ function initEventListeners() {
         });
     });
     
-    // 点击模态框外部Off模态框
-    window.addEventListener('click', event => {
-        document.querySelectorAll('.modal').forEach(modal => {
-            if (event.target === modal) {
-                hideModal(modal);
-            }
-        });
-    });
+    // 点击模态框外部不再关闭（只有点击打叉/取消按钮才关闭）
     
     // 销售详情模态框Off按钮
     const saleDetailModal = document.getElementById('saleDetailModal');
@@ -3283,17 +3276,7 @@ function editProduct(productId) {
             document.body.removeChild(editModal);
         }, 300);
     });
-    
-    // 点击模态框外部Off
-    window.addEventListener('click', event => {
-        if (event.target === editModal) {
-            hideModal(editModal);
-            // 移除模态框
-            setTimeout(() => {
-                document.body.removeChild(editModal);
-            }, 300);
-        }
-    });
+    // （点击模态框外部不再关闭，只有点打叉才关闭）
     
     // 添加促销价格开关事件监听
     const promotionEnabledCheckbox = document.getElementById('editProductPromotionEnabled');
@@ -4693,17 +4676,7 @@ function showStockHistory(productId) {
             document.body.removeChild(historyModal);
         }, 300);
     });
-    
-    // 点击模态框外部Off
-    window.addEventListener('click', event => {
-        if (event.target === historyModal) {
-            hideModal(historyModal);
-            // 移除模态框
-            setTimeout(() => {
-                document.body.removeChild(historyModal);
-            }, 300);
-        }
-    });
+    // （点击模态框外部不再关闭，只有点打叉才关闭）
     
     // 加载历史数据
     loadStockHistory(product.store_id, productId)
@@ -10219,13 +10192,7 @@ function showProductHeatmapDetails(product) {
     closeBtn.addEventListener('click', () => {
         document.body.removeChild(modal);
     });
-    
-    // 点击模态框外部Off
-    modal.addEventListener('click', (e) => {
-        if (e.target === modal) {
-            document.body.removeChild(modal);
-        }
-    });
+    // （点击模态框外部不再关闭，只有点打叉才关闭）
 }
 
 // 编辑用户
